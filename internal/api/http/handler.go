@@ -260,6 +260,7 @@ func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {
 		return nil, fmt.Errorf("failed to decode specs: %w", err)
 	}
 	rc := flate.NewReader(bytes.NewReader(decodedSpecsParam))
+	defer rc.Close()
 	decodedSpecsParam, err = io.ReadAll(io.LimitReader(rc, maxSpecsSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to unzip specs: %w", err)

@@ -5,7 +5,6 @@ import (
 	godateparser "github.com/markusmobius/go-dateparser"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -49,9 +48,13 @@ func (d *DateParser) ParseDate(str string) (time.Time, error) {
 // maxDateInputChars characters and maxDateInputWords words from the start of str
 // and normalizes whitespace between words.
 func truncateDateInput(str string) string {
-	if utf8.RuneCountInString(str) > maxDateInputChars {
-		runes := []rune(str)
-		str = string(runes[:maxDateInputChars])
+	n := 0
+	for i := range str {
+		if n == maxDateInputChars {
+			str = str[:i]
+			break
+		}
+		n++
 	}
 	words := strings.Fields(str)
 	if len(words) > maxDateInputWords {
