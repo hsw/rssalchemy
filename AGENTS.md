@@ -28,6 +28,7 @@
 - Tests must not use the network: DNS-dependent cases in `internal/extractors/pwextractor` run only with `RSSALCHEMY_DNS_TESTS=1`.
 - `internal/adapters/natsadapter` has an opt-in integration test against a real nats-server: `docker run --rm -p 127.0.0.1:14222:4222 nats:2.15.3 -js`, then `RSSALCHEMY_NATS_URL=nats://127.0.0.1:14222 go test ./internal/adapters/natsadapter -run Integration`.
 - Run `make dist-stub && go test ./...` before submitting backend changes.
+- CI (`.github/workflows/ci.yml`) runs gofmt, vet, `go test -race`, frontend build and Docker builds; `security.yml` runs govulncheck, `npm audit --audit-level=high` and CodeQL (also weekly).
 - No dedicated frontend test runner is configured; validate UI changes with `npm run dev` and manual checks.
 
 ## Commit & Pull Request Guidelines
