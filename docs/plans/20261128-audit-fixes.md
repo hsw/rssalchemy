@@ -193,12 +193,13 @@
 - Modify: `frontend/wizard-vue/package.json`, `frontend/wizard-vue/package-lock.json`
 - Modify: `deploy/Dockerfile_webserver`
 
-- [ ] `npm audit fix`, затем обновить runtime-пакеты в пределах текущих мажорных версий: `vue`, `vue-router@4`, `pinia@2`, `es-toolkit`. Мажорные апдейты вынесены в Post-Completion
-- [ ] Стадия frontend в Dockerfile: `node:24`
-- [ ] `npm run build` (с type-check) и `npm run lint` проходят
-- [ ] `npm audit` не показывает high/critical
-- [ ] Вручную: `npm run dev`, мастер генерирует URL. Сравнить с URL существующего фида: формат совпадает
-- [ ] run tests - must pass before next task
+- [x] `npm audit fix`, затем обновить runtime-пакеты в пределах текущих мажорных версий: `vue`, `vue-router@4`, `pinia@2`, `es-toolkit`. Мажорные апдейты вынесены в Post-Completion (vue 3.5.46, vue-router 4.6.5, pinia 2.3.1 — уже последняя 2.x, es-toolkit 1.53.2; `npm audit fix` пришлось запустить дважды, чтобы дотянуть picomatch)
+- [x] Стадия frontend в Dockerfile: `node:24`
+- [x] `npm run build` (с type-check) и `npm run lint` проходят
+  - ⚠️ build проходит. `npm run lint` падает на 16 ошибках в коде (multi-word component names, v-for key, `@ts-ignore`, сгенерированный `proto/specs.ts` и др.). Они были и до обновления: на HEAD 25 ошибок, 9 из них `prefer-const` чинит `--fix`. С зависимостями не связаны, правки автофикса откатил, чтобы коммит касался только зависимостей. Починку lint стоит вынести в отдельную задачу
+- [x] `npm audit` не показывает high/critical (осталось 4 moderate: minimatch через vue-tsc 2 и npm-run-all2 7, фикс только мажорным апдейтом)
+- [x] Вручную: `npm run dev`, мастер генерирует URL. Сравнить с URL существующего фида: формат совпадает (skipped - not automatable; dev-сервер стартует и отдаёт `/`, `src/main.ts`, `src/urlmaker/index.ts` с кодом 200. Код urlmaker и google-protobuf не менялись, неизменность формата закрепит эталонный тест в Task 3)
+- [x] run tests - must pass before next task
 
 ### Task 3: D1 — лимит на размер specs
 
