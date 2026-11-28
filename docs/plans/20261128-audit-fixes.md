@@ -388,12 +388,12 @@
 - [x] run tests - must pass before next task
 
 ### Task 14: Verify acceptance criteria
-- [ ] Verify all requirements from Overview are implemented: каждая находка из аудита закрыта или явно отложена (см. Post-Completion → Отложено)
-- [ ] Verify edge cases are handled: старый URL фида (реальный, с feed.homenkow.ru или из читалки) декодируется и рендерится
-- [ ] Run full test suite: `make dist-stub && go test ./...`
-- [ ] `govulncheck ./...` (включая `cmd/webserver`): на путях вызова находок нет. `npm audit` без high/critical
-- [ ] Run e2e tests if project has them: e2e нет, вместо них smoke в Task 15
-- [ ] Verify test coverage meets project standard: `go test -cover ./...`, новые функции покрыты
+- [x] Verify all requirements from Overview are implemented: каждая находка из аудита закрыта или явно отложена (см. Post-Completion → Отложено). C3 отдельно не правился: куки отключены (C1 + `cookiemgr/dummy`), сохранять нечего
+- [x] Verify edge cases are handled: старый URL фида (реальный, с feed.homenkow.ru или из читалки) декодируется и рендерится. Проверено офлайн на всех пресетах из `presets/README.md` (v0 и v1, с `/` и `+`) через реальный роутер: `cmd/webserver/render_compat_test.go`. URL с feed.homenkow.ru не проверялся (нет реального URL офлайн), это покроет smoke в Task 15
+- [x] Run full test suite: `make dist-stub && go test ./...` (рецепт dist-stub выполнен вручную, `make` не установлен)
+- [x] `govulncheck ./...` (включая `cmd/webserver`): на путях вызова находок нет. `npm audit` без high/critical (осталось 4 moderate в dev-инструментах: minimatch через vue-tsc и npm-run-all2)
+- [x] Run e2e tests if project has them: e2e нет, вместо них smoke в Task 15 (skipped - not applicable)
+- [x] Verify test coverage meets project standard: `go test -cover ./...`, новые функции покрыты. Не покрыт только `default` по `TaskType` в `main()` worker (W1): логика внутри `main`
 
 ### Task 15: [Final] Update documentation
 - [ ] Smoke: `cd deploy && cp .env.example .env` (с паролями), `docker compose up -d --build`. Запрос существующего фида через `127.0.0.1:8080` отдаёт Atom
