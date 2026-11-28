@@ -16,7 +16,7 @@ type Config struct {
 	RedisUrl         string `env:"REDIS_URL" env-default:"localhost:6379" validate:"url"`
 	Debug            bool   `env:"DEBUG"`
 	// Format: scheme://user:pass@host:port (supported schemes: http, https, socks)
-	Proxy string `env:"PROXY" env-default:"" validate:"omitempty,proxy"`
+	Proxy           string `env:"PROXY" env-default:"" validate:"omitempty,proxy"`
 	FlareSolverrURL string `env:"FLARESOLVERR_URL" env-default:"http://localhost:8191" validate:"url"`
 	// Max time to wait for FlareSolverr to solve a request (milliseconds)
 	FlareSolverrMaxTimeout int `env:"FLARESOLVERR_MAX_TIMEOUT_MS" env-default:"60000" validate:"number,gt=0"`
@@ -35,6 +35,10 @@ type Config struct {
 	// IP ranges of reverse proxies for correct real ip detection (cidr format, sep. by comma)
 	TrustedIpRanges []string `env:"TRUSTED_IP_RANGES" env-default:"" validate:"omitempty,dive,cidr"`
 	RealIpHeader    string   `env:"REAL_IP_HEADER" env-default:"" validate:"omitempty"`
+	// Max size of a page returned by FlareSolverr (bytes)
+	MaxPageSize int64 `env:"MAX_PAGE_SIZE" env-default:"33554432" validate:"number,gt=0"`
+	// Max number of posts in a feed
+	MaxPosts int `env:"MAX_POSTS" env-default:"200" validate:"number,gt=0"`
 }
 
 func Read() (Config, error) {

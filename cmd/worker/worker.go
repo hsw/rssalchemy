@@ -80,6 +80,8 @@ func main() {
 		FlareSolverrURL:        cfg.FlareSolverrURL,
 		FlareSolverrMaxTimeout: cfg.FlareSolverrMaxTimeout,
 		FlareSolverrWait:       cfg.FlareSolverrWait,
+		MaxPageSize:            cfg.MaxPageSize,
+		MaxPosts:               cfg.MaxPosts,
 		DateParser: &dateparser.DateParser{
 			CurrentTimeFunc: time.Now,
 		},

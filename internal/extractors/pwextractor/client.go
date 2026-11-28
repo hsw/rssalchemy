@@ -5,14 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 )
 
 type flareClient struct {
-	baseURL    string
-	httpClient *http.Client
+	baseURL     string
+	httpClient  *http.Client
+	maxBodySize int64
 }
 
 type flareProxy struct {
@@ -27,17 +29,17 @@ type flareCookie struct {
 }
 
 type flareRequest struct {
-	Cmd              string        `json:"cmd"`
-	Url              string        `json:"url,omitempty"`
-	Cookies          []flareCookie `json:"cookies,omitempty"`
-	MaxTimeout       int           `json:"maxTimeout,omitempty"`
-	Proxy            *flareProxy   `json:"proxy,omitempty"`
-	Session          string        `json:"session,omitempty"`
-	SessionTTL       int           `json:"session_ttl_minutes,omitempty"`
-	ReturnOnlyCookies bool         `json:"returnOnlyCookies,omitempty"`
-	ReturnScreenshot bool          `json:"returnScreenshot,omitempty"`
-	WaitInSeconds    int           `json:"waitInSeconds,omitempty"`
-	DisableMedia     bool          `json:"disableMedia,omitempty"`
+	Cmd               string        `json:"cmd"`
+	Url               string        `json:"url,omitempty"`
+	Cookies           []flareCookie `json:"cookies,omitempty"`
+	MaxTimeout        int           `json:"maxTimeout,omitempty"`
+	Proxy             *flareProxy   `json:"proxy,omitempty"`
+	Session           string        `json:"session,omitempty"`
+	SessionTTL        int           `json:"session_ttl_minutes,omitempty"`
+	ReturnOnlyCookies bool          `json:"returnOnlyCookies,omitempty"`
+	ReturnScreenshot  bool          `json:"returnScreenshot,omitempty"`
+	WaitInSeconds     int           `json:"waitInSeconds,omitempty"`
+	DisableMedia      bool          `json:"disableMedia,omitempty"`
 }
 
 type flareCookieResponse struct {
@@ -62,17 +64,21 @@ type flareResponse struct {
 	Solution *flareSolution `json:"solution"`
 }
 
-func newFlareClient(baseURL string, maxTimeoutMs int) (*flareClient, error) {
+func newFlareClient(baseURL string, maxTimeoutMs int, maxBodySize int64) (*flareClient, error) {
 	if baseURL == "" {
 		return nil, fmt.Errorf("flaresolverr url is empty")
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 	timeout := time.Duration(maxTimeoutMs+5000) * time.Millisecond
+	if maxBodySize <= 0 {
+		maxBodySize = defaultMaxPageSize
+	}
 	return &flareClient{
 		baseURL: baseURL,
 		httpClient: &http.Client{
 			Timeout: timeout,
 		},
+		maxBodySize: maxBodySize,
 	}, nil
 }
 
@@ -93,8 +99,16 @@ func (c *flareClient) do(ctx context.Context, req flareRequest) (*flareResponse,
 	}
 	defer resp.Body.Close()
 
+	data, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBodySize+1))
+	if err != nil {
+		return nil, fmt.Errorf("read flaresolverr response: %w", err)
+	}
+	if int64(len(data)) > c.maxBodySize {
+		return nil, fmt.Errorf("flaresolverr response exceeds %d bytes", c.maxBodySize)
+	}
+
 	var decoded flareResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil, fmt.Errorf("decode flaresolverr response: %w", err)
 	}
 	if decoded.Status != "ok" {
@@ -138,4 +152,3 @@ func toFlareCookies(cookies [][2]string) []flareCookie {
 	}
 	return out
 }
-

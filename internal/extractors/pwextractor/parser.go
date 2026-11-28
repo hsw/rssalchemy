@@ -7,12 +7,20 @@ import (
 	"github.com/labstack/gommon/log"
 	"golang.org/x/net/html"
 	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxTitleLen       = 1 << 10
+	maxDescriptionLen = 16 << 10
+	maxContentLen     = 64 << 10
 )
 
 type htmlParser struct {
 	task       models.Task
 	dateParser DateParser
 	baseURL    *urlParts
+	maxPosts   int
 }
 
 func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
@@ -22,7 +30,7 @@ func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
 	}
 
 	var result models.TaskResult
-	result.Title = textFromSelector(doc, "title")
+	result.Title = truncateText(textFromSelector(doc, "title"), maxTitleLen)
 
 	icon, err := firstAttr(doc, "link[rel=apple-touch-icon]", "href")
 	if err != nil {
@@ -40,7 +48,15 @@ func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
 	}
 	log.Debugf("Posts count=%d", len(postNodes))
 
+	maxPosts := p.maxPosts
+	if maxPosts <= 0 {
+		maxPosts = defaultMaxPosts
+	}
 	for _, post := range postNodes {
+		if len(result.Items) >= maxPosts {
+			log.Debugf("posts limit %d reached, skip the rest", maxPosts)
+			break
+		}
 		item, err := p.extractPost(post)
 		if err != nil {
 			log.Errorf("extract post fields: %v", err)
@@ -61,22 +77,22 @@ func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
 func (p *htmlParser) extractPost(post *html.Node) (models.FeedItem, error) {
 	var item models.FeedItem
 
-	item.Title = textFromSelector(post, p.task.SelectorTitle)
+	item.Title = truncateText(textFromSelector(post, p.task.SelectorTitle), maxTitleLen)
 	log.Debugf("---- POST: %s ----", item.Title)
 
 	item.Link = absURL(attrFromSelector(post, p.task.SelectorLink, "href"), p.baseURL)
 
 	if len(p.task.SelectorDescription) > 0 {
-		item.Description = textFromSelector(post, p.task.SelectorDescription)
+		item.Description = truncateText(textFromSelector(post, p.task.SelectorDescription), maxDescriptionLen)
 	}
 
 	if len(p.task.SelectorAuthor) > 0 {
-		item.AuthorName = textFromSelector(post, p.task.SelectorAuthor)
+		item.AuthorName = truncateText(textFromSelector(post, p.task.SelectorAuthor), maxTitleLen)
 		item.AuthorLink = absURL(attrFromSelector(post, p.task.SelectorAuthor, "href"), p.baseURL)
 	}
 
 	if len(p.task.SelectorContent) > 0 {
-		item.Content = extractContentFromSelector(post, p.task.SelectorContent, p.baseURL)
+		item.Content = truncateHTML(extractContentFromSelector(post, p.task.SelectorContent, p.baseURL), maxContentLen)
 	}
 
 	if len(p.task.SelectorEnclosure) > 0 {
@@ -175,4 +191,29 @@ func nodeAttr(n *html.Node, name string) string {
 		}
 	}
 	return ""
+}
+
+// truncateText cuts s to at most maxBytes bytes without splitting a UTF-8 sequence.
+func truncateText(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// truncateHTML cuts generated content to at most maxBytes bytes and drops a trailing
+// partially cut tag, so the result does not end inside "<...".
+func truncateHTML(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	s = truncateText(s, maxBytes)
+	if lt := strings.LastIndexByte(s, '<'); lt > strings.LastIndexByte(s, '>') {
+		s = s[:lt]
+	}
+	return s
 }

@@ -3,6 +3,7 @@ package pwextractor
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"github.com/egor3f/rssalchemy/internal/limiter"
 	"github.com/egor3f/rssalchemy/internal/models"
@@ -30,20 +31,29 @@ type PwExtractor struct {
 	proxyIP       net.IP
 	maxTimeoutMs  int
 	waitSeconds   int
+	maxPosts      int
 }
 
 type Config struct {
-	Proxy                 string
-	DateParser            DateParser
-	CookieManager         CookieManager
-	Limiter               limiter.Limiter
+	Proxy                  string
+	DateParser             DateParser
+	CookieManager          CookieManager
+	Limiter                limiter.Limiter
 	FlareSolverrURL        string
 	FlareSolverrMaxTimeout int
 	FlareSolverrWait       int
+	// MaxPageSize limits the FlareSolverr response body (bytes)
+	MaxPageSize int64
+	// MaxPosts limits the number of posts in a result
+	MaxPosts int
 }
 
 const (
 	defaultMaxTimeoutMs = 60000
+	defaultMaxPageSize  = 32 << 20
+	defaultMaxPosts     = 200
+	// maxResultSize keeps a serialized result below NATS max_payload (4 MB)
+	maxResultSize = 3584 << 10
 )
 
 func New(cfg Config) (*PwExtractor, error) {
@@ -70,7 +80,12 @@ func New(cfg Config) (*PwExtractor, error) {
 		maxTimeoutMs = defaultMaxTimeoutMs
 	}
 
-	client, err := newFlareClient(cfg.FlareSolverrURL, maxTimeoutMs)
+	maxPosts := cfg.MaxPosts
+	if maxPosts <= 0 {
+		maxPosts = defaultMaxPosts
+	}
+
+	client, err := newFlareClient(cfg.FlareSolverrURL, maxTimeoutMs, cfg.MaxPageSize)
 	if err != nil {
 		return nil, fmt.Errorf("create flaresolverr client: %w", err)
 	}
@@ -85,6 +100,7 @@ func New(cfg Config) (*PwExtractor, error) {
 		proxyIP:       proxyIP,
 		maxTimeoutMs:  maxTimeoutMs,
 		waitSeconds:   cfg.FlareSolverrWait,
+		maxPosts:      maxPosts,
 	}, nil
 }
 
@@ -102,12 +118,54 @@ func (e *PwExtractor) Extract(task models.Task) (result *models.TaskResult, errR
 		task:       task,
 		dateParser: e.dateParser,
 		baseURL:    baseURL,
+		maxPosts:   e.maxPosts,
 	}
 	result, err = parser.parse(solution.Response)
 	if err != nil {
 		return nil, fmt.Errorf("parse page: %w", err)
 	}
+	if err := fitResultSize(result, maxResultSize); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+// fitResultSize drops posts from the end of the list until the JSON-serialized
+// result fits into maxBytes.
+func fitResultSize(result *models.TaskResult, maxBytes int) error {
+	items := result.Items
+	result.Items = nil
+	base, err := json.Marshal(result)
+	result.Items = items
+	if err != nil {
+		return fmt.Errorf("marshal result: %w", err)
+	}
+	// "null" is replaced by "[...]" with comma-separated items
+	size := len(base) - len("null") + len("[]")
+	keep := 0
+	for i, item := range items {
+		itemJSON, err := json.Marshal(item)
+		if err != nil {
+			return fmt.Errorf("marshal result item: %w", err)
+		}
+		itemSize := len(itemJSON)
+		if i > 0 {
+			itemSize++ // comma
+		}
+		if size+itemSize > maxBytes {
+			break
+		}
+		size += itemSize
+		keep++
+	}
+	if keep == 0 && len(items) > 0 {
+		return fmt.Errorf("result exceeds %d bytes even with a single post", maxBytes)
+	}
+	if keep < len(items) {
+		log.Warnf("result too large, keep %d of %d posts", keep, len(items))
+		result.Items = items[:keep]
+	}
+	return nil
 }
 
 func (e *PwExtractor) Screenshot(task models.Task) (result *models.ScreenshotTaskResult, errRet error) {
