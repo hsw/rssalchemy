@@ -2,6 +2,8 @@ package pwextractor
 
 import (
 	"fmt"
+	"net/netip"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +21,7 @@ func TestGetIPs(t *testing.T) {
 		input             string
 		expectedIPStrings []string
 		wantErr           bool
+		needsDNS          bool
 	}{
 		{
 			name:              "valid IPv4",
@@ -49,12 +52,14 @@ func TestGetIPs(t *testing.T) {
 			input:             fmt.Sprintf("https://%s:8080", testDomain),
 			expectedIPStrings: testResult,
 			wantErr:           false,
+			needsDNS:          true,
 		},
 		{
 			name:              "hostname",
 			input:             testDomain,
 			expectedIPStrings: testResult,
 			wantErr:           false,
+			needsDNS:          true,
 		},
 		{
 			name:    "invalid IP address",
@@ -72,14 +77,18 @@ func TestGetIPs(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "unresolvable hostname",
-			input:   "nonexistent.invalid",
-			wantErr: true,
+			name:     "unresolvable hostname",
+			input:    "nonexistent.invalid",
+			wantErr:  true,
+			needsDNS: true,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.needsDNS && os.Getenv("RSSALCHEMY_DNS_TESTS") == "" {
+				t.Skip("real DNS lookup; set RSSALCHEMY_DNS_TESTS=1 to run")
+			}
 			ips, err := getIPs(tc.input)
 
 			if tc.wantErr {
@@ -99,13 +108,6 @@ func TestGetIPs(t *testing.T) {
 			}
 		})
 	}
-	t.Run("cache set", func(t *testing.T) {
-		dnsCache.DeleteAll()
-		require.False(t, dnsCache.Has(testDomain))
-		ips, _ := getIPs(testDomain)
-		require.True(t, dnsCache.Has(testDomain))
-		require.ElementsMatch(t, ips, dnsCache.Get(testDomain).Value())
-	})
 }
 
 func Test_parseBaseDomain(t *testing.T) {
@@ -185,6 +187,16 @@ func Test_parseBaseDomain(t *testing.T) {
 			expectedScheme: "https",
 		},
 		{
+			name:      "single-label host",
+			urlStr:    "http://redis/",
+			expectErr: true,
+		},
+		{
+			name:      "localhost",
+			urlStr:    "http://localhost/",
+			expectErr: true,
+		},
+		{
 			name:      "url with leading/trailing whitespace",
 			urlStr:    " https://example.com ",
 			expectErr: true,
@@ -206,4 +218,48 @@ func Test_parseBaseDomain(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_isDeniedAddr(t *testing.T) {
+	denied := []string{
+		"100.64.0.1", "198.18.0.1", "192.0.0.1", "0.1.2.3", "240.0.0.1",
+		"64:ff9b::7f00:1", "::ffff:10.0.0.1", "fc00::1", "2002:7f00:1::", "2001::1",
+		"127.0.0.1", "::1", "::", "10.1.2.3", "172.16.0.1", "192.168.1.1",
+		"169.254.169.254", "fe80::1", "224.0.0.1", "ff02::1",
+		// range edges
+		"172.31.255.255", "100.127.255.255", "100.64.0.0", "198.19.255.255", "2002:ffff::1", "febf::1",
+	}
+	for _, s := range denied {
+		t.Run("deny "+s, func(t *testing.T) {
+			assert.True(t, isDeniedAddr(netip.MustParseAddr(s)))
+		})
+	}
+	allowed := []string{
+		"1.1.1.1", "2606:4700::1111", "::ffff:1.1.1.1",
+		"100.63.255.255", "100.128.0.0", "172.32.0.1", "172.15.255.255", "198.20.0.1", "198.17.255.255",
+		"2003::1", "2001:1::1", "fe00::1", "fec0::1",
+	}
+	for _, s := range allowed {
+		t.Run("allow "+s, func(t *testing.T) {
+			assert.False(t, isDeniedAddr(netip.MustParseAddr(s)))
+		})
+	}
+	assert.True(t, isDeniedAddr(netip.Addr{}), "zero addr must be denied")
+}
+
+func TestAllowHost(t *testing.T) {
+	e := &PwExtractor{}
+	for _, u := range []string{"http://100.64.0.1/", "http://[64:ff9b::7f00:1]/", "http://[::ffff:10.0.0.1]/", "http://127.0.0.1:8080/"} {
+		ok, err := e.allowHost(u)
+		require.NoError(t, err, u)
+		assert.False(t, ok, u)
+	}
+	ok, err := e.allowHost("https://1.1.1.1/")
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	e.proxyIP = netip.MustParseAddr("1.1.1.1").AsSlice()
+	ok, err = e.allowHost("https://1.1.1.1/")
+	require.NoError(t, err)
+	assert.False(t, ok, "proxy ip must be denied")
 }

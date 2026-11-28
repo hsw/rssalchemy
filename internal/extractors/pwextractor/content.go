@@ -1,6 +1,7 @@
 package pwextractor
 
 import (
+	"github.com/egor3f/rssalchemy/internal/validators"
 	"golang.org/x/net/html"
 	"strings"
 )
@@ -37,11 +38,11 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 
 	addImage := func(src string) {
 		src = absURL(src, baseURL)
-		if src == "" {
+		if !validators.IsHTTPURL(src) {
 			return
 		}
 		content.WriteString(`<img src="`)
-		content.WriteString(src)
+		content.WriteString(html.EscapeString(src))
 		content.WriteString(`"/>`)
 	}
 
@@ -70,7 +71,7 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 			}
 		case html.TextNode:
 			if strings.TrimSpace(node.Data) != "" {
-				paragraph.WriteString(node.Data)
+				paragraph.WriteString(html.EscapeString(node.Data))
 				paragraph.WriteString(" ")
 			}
 		}
@@ -82,4 +83,3 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 	finishParagraph()
 	return content.String()
 }
-

@@ -11,3 +11,4 @@ node_modules
 *~
 *.prof
 /fgtrace*.json
+/deploy/.env

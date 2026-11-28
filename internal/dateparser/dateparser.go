@@ -7,33 +7,58 @@ import (
 	"time"
 )
 
+const (
+	maxDateInputChars = 256
+	maxDateInputWords = 32
+)
+
 type DateParser struct {
 	CurrentTimeFunc func() time.Time
 }
 
 func (d *DateParser) ParseDate(str string) (time.Time, error) {
-	str = strings.TrimSpace(str)
+	str = truncateDateInput(str)
 
 	if len(str) == 0 {
 		return time.Time{}, fmt.Errorf("date string is empty")
 	}
 
-	dt, err := godateparser.Parse(&godateparser.Configuration{
+	cfg := &godateparser.Configuration{
 		CurrentTime: d.CurrentTimeFunc(),
-	}, str)
+	}
+
+	dt, err := godateparser.Parse(cfg, str)
 	if err == nil {
 		return dt.Time, nil
 	}
 
+	// drop leading words one by one, down to the last word alone
 	parts := strings.Split(str, " ")
-	for len(parts) > 1 {
-		newStr := strings.Join(parts, " ")
-		dt, err = godateparser.Parse(nil, newStr)
+	for parts = parts[1:]; len(parts) > 0; parts = parts[1:] {
+		dt, err = godateparser.Parse(cfg, strings.Join(parts, " "))
 		if err == nil {
-			return dt.Time, err
+			return dt.Time, nil
 		}
-		parts = parts[1:]
 	}
 
 	return time.Time{}, err
+}
+
+// truncateDateInput bounds the work of the date parser: it keeps at most
+// maxDateInputChars characters and maxDateInputWords words from the start of str
+// and normalizes whitespace between words.
+func truncateDateInput(str string) string {
+	n := 0
+	for i := range str {
+		if n == maxDateInputChars {
+			str = str[:i]
+			break
+		}
+		n++
+	}
+	words := strings.Fields(str)
+	if len(words) > maxDateInputWords {
+		words = words[:maxDateInputWords]
+	}
+	return strings.Join(words, " ")
 }

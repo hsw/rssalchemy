@@ -15,6 +15,7 @@ go_proto:
 
 proto: js_proto go_proto
 
-update_adblock:
-	wget -O internal/extractors/pwextractor/blocklists/easylist.txt https://easylist.to/easylist/easylist.txt
-	wget -O internal/extractors/pwextractor/blocklists/easyprivacy.txt https://easylist.to/easylist/easyprivacy.txt
+dist-stub:
+	test -d frontend/wizard-vue/dist || { mkdir -p frontend/wizard-vue/dist && echo '<!doctype html><title>stub</title>' > frontend/wizard-vue/dist/index.html; }
+
+.PHONY: all js_proto go_proto proto dist-stub

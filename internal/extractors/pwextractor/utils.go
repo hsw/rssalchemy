@@ -2,12 +2,11 @@ package pwextractor
 
 import (
 	"fmt"
-	"github.com/jellydator/ttlcache/v3"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 )
 
 type urlParts = url.URL
@@ -81,18 +80,11 @@ func parseBaseDomain(urlStr string) (domain string, scheme string, err error) {
 		return ipHost.String(), scheme, nil
 	}
 	domainParts := strings.Split(hostname, ".")
+	if len(domainParts) < 2 {
+		return "", "", fmt.Errorf("bad hostname: %q", hostname)
+	}
 	slices.Reverse(domainParts) // com, example, www
 	return fmt.Sprintf("%s.%s", domainParts[1], domainParts[0]), scheme, nil
-}
-
-var dnsCache *ttlcache.Cache[string, []net.IP]
-
-func init() {
-	dnsCache = ttlcache.New[string, []net.IP](
-		ttlcache.WithTTL[string, []net.IP](1*time.Minute),
-		ttlcache.WithDisableTouchOnHit[string, []net.IP](),
-	)
-	go dnsCache.Start()
 }
 
 // getIPs from url, hostname, ip string
@@ -115,15 +107,9 @@ func getIPs(host string) ([]net.IP, error) {
 		}
 	}
 
-	var ips []net.IP
-	if dnsCache.Has(host) {
-		ips = dnsCache.Get(host).Value()
-	} else {
-		ips, err = net.LookupIP(host)
-		if err != nil {
-			return nil, fmt.Errorf("lookup ip: %w", err)
-		}
-		dnsCache.Set(host, ips, ttlcache.DefaultTTL)
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return nil, fmt.Errorf("lookup ip: %w", err)
 	}
 	if len(ips) == 0 {
 		return nil, fmt.Errorf("lookip ip: not resolved")
@@ -137,7 +123,9 @@ func (e *PwExtractor) allowHost(rawUrl string) (bool, error) {
 		return false, fmt.Errorf("allow host get ips: %w", err)
 	}
 	for _, ip := range ips {
-		deny := ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast()
+		// an invalid slice gives the zero Addr, which isDeniedAddr denies
+		addr, _ := netip.AddrFromSlice(ip)
+		deny := isDeniedAddr(addr)
 		if e.proxyIP != nil {
 			deny = deny || e.proxyIP.Equal(ip)
 		}
@@ -146,4 +134,41 @@ func (e *PwExtractor) allowHost(rawUrl string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// deniedPrefixes lists IANA special-purpose ranges that must not be fetched
+var deniedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+// isDeniedAddr reports whether addr belongs to a special-purpose range
+func isDeniedAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = addr.Unmap()
+	for _, p := range deniedPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }

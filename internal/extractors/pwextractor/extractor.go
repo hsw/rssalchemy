@@ -3,11 +3,13 @@ package pwextractor
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"github.com/egor3f/rssalchemy/internal/limiter"
 	"github.com/egor3f/rssalchemy/internal/models"
 	"github.com/labstack/gommon/log"
 	"net"
+	"sort"
 	"time"
 )
 
@@ -15,39 +17,45 @@ type DateParser interface {
 	ParseDate(string) (time.Time, error)
 }
 
-type CookieManager interface {
-	GetCookies(key string, cookieHeader string) ([][2]string, error)
-	UpdateCookies(key string, cookieHeader string, cookies [][2]string) error
-}
-
 type PwExtractor struct {
-	client        *flareClient
-	dateParser    DateParser
-	cookieManager CookieManager
-	limiter       limiter.Limiter
-	proxy         *flareProxy
-	proxyHasAuth  bool
-	proxyIP       net.IP
-	maxTimeoutMs  int
-	waitSeconds   int
+	client       *flareClient
+	dateParser   DateParser
+	limiter      limiter.Limiter
+	proxy        *flareProxy
+	proxyHasAuth bool
+	proxyIP      net.IP
+	maxTimeoutMs int
+	waitSeconds  int
+	maxPosts     int
 }
 
 type Config struct {
-	Proxy                 string
-	DateParser            DateParser
-	CookieManager         CookieManager
-	Limiter               limiter.Limiter
+	Proxy                  string
+	DateParser             DateParser
+	Limiter                limiter.Limiter
 	FlareSolverrURL        string
 	FlareSolverrMaxTimeout int
 	FlareSolverrWait       int
+	// MaxPageSize limits the FlareSolverr response body (bytes), default 32 MB
+	MaxPageSize int64
+	// MaxPosts limits the number of posts in a result, default 200
+	MaxPosts int
 }
 
 const (
 	defaultMaxTimeoutMs = 60000
+	// defaultMaxPageSize and defaultMaxPosts apply to a zero Config; they must
+	// match the env defaults of MAX_PAGE_SIZE and MAX_POSTS in internal/config.
+	defaultMaxPageSize = 32 << 20
+	defaultMaxPosts    = 200
+	// maxResultSize keeps a serialized result below NATS max_payload (4 MB)
+	maxResultSize = 3584 << 10
+	// maxScreenshotSize is maxResultSize minus the JSON wrapping of a screenshot result
+	maxScreenshotSize = maxResultSize - 1<<10
 )
 
 func New(cfg Config) (*PwExtractor, error) {
-	if cfg.DateParser == nil || cfg.CookieManager == nil || cfg.Limiter == nil {
+	if cfg.DateParser == nil || cfg.Limiter == nil {
 		panic("you fckd up with di again")
 	}
 
@@ -70,21 +78,31 @@ func New(cfg Config) (*PwExtractor, error) {
 		maxTimeoutMs = defaultMaxTimeoutMs
 	}
 
-	client, err := newFlareClient(cfg.FlareSolverrURL, maxTimeoutMs)
+	maxPosts := cfg.MaxPosts
+	if maxPosts <= 0 {
+		maxPosts = defaultMaxPosts
+	}
+
+	maxPageSize := cfg.MaxPageSize
+	if maxPageSize <= 0 {
+		maxPageSize = defaultMaxPageSize
+	}
+
+	client, err := newFlareClient(cfg.FlareSolverrURL, maxTimeoutMs, maxPageSize)
 	if err != nil {
 		return nil, fmt.Errorf("create flaresolverr client: %w", err)
 	}
 
 	return &PwExtractor{
-		client:        client,
-		dateParser:    cfg.DateParser,
-		cookieManager: cfg.CookieManager,
-		limiter:       cfg.Limiter,
-		proxy:         proxy,
-		proxyHasAuth:  proxyHasAuth,
-		proxyIP:       proxyIP,
-		maxTimeoutMs:  maxTimeoutMs,
-		waitSeconds:   cfg.FlareSolverrWait,
+		client:       client,
+		dateParser:   cfg.DateParser,
+		limiter:      cfg.Limiter,
+		proxy:        proxy,
+		proxyHasAuth: proxyHasAuth,
+		proxyIP:      proxyIP,
+		maxTimeoutMs: maxTimeoutMs,
+		waitSeconds:  cfg.FlareSolverrWait,
+		maxPosts:     maxPosts,
 	}, nil
 }
 
@@ -102,12 +120,45 @@ func (e *PwExtractor) Extract(task models.Task) (result *models.TaskResult, errR
 		task:       task,
 		dateParser: e.dateParser,
 		baseURL:    baseURL,
+		maxPosts:   e.maxPosts,
 	}
 	result, err = parser.parse(solution.Response)
 	if err != nil {
 		return nil, fmt.Errorf("parse page: %w", err)
 	}
+	if err := fitResultSize(result, maxResultSize); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+// fitResultSize drops posts from the end of the list until the JSON-serialized
+// result fits into maxBytes. It keeps the largest prefix of posts that fits.
+func fitResultSize(result *models.TaskResult, maxBytes int) error {
+	// marshal once up front: a result that can't be marshaled is an error,
+	// with fewer posts the same values are marshaled again
+	data, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("marshal result: %w", err)
+	}
+	if len(data) <= maxBytes {
+		return nil
+	}
+	items := result.Items
+	size := func(n int) int {
+		candidate := *result
+		candidate.Items = items[:n]
+		data, _ := json.Marshal(candidate)
+		return len(data)
+	}
+	// size grows with the number of posts: find the first count that does not fit
+	keep := sort.Search(len(items)+1, func(n int) bool { return size(n) > maxBytes }) - 1
+	if keep <= 0 {
+		return fmt.Errorf("result exceeds %d bytes even with a single post", maxBytes)
+	}
+	log.Warnf("result too large, keep %d of %d posts", keep, len(items))
+	result.Items = items[:keep]
+	return nil
 }
 
 func (e *PwExtractor) Screenshot(task models.Task) (result *models.ScreenshotTaskResult, errRet error) {
@@ -117,6 +168,10 @@ func (e *PwExtractor) Screenshot(task models.Task) (result *models.ScreenshotTas
 	}
 	if solution.Screenshot == "" {
 		return nil, fmt.Errorf("empty screenshot payload")
+	}
+	// the result is sent as base64 in JSON, about the size of the FlareSolverr payload
+	if len(solution.Screenshot) > maxScreenshotSize {
+		return nil, fmt.Errorf("screenshot exceeds %d bytes", maxScreenshotSize)
 	}
 	image, err := base64.StdEncoding.DecodeString(solution.Screenshot)
 	if err != nil {
@@ -149,17 +204,12 @@ func (e *PwExtractor) fetchSolution(ctx context.Context, task models.Task, wantS
 		return nil, nil, fmt.Errorf("blocked host: %s", task.URL)
 	}
 
-	cookieStr, cookies := e.extractCookies(task.Headers, task.URL)
-
 	req := flareRequest{
 		Cmd:              "request.get",
 		Url:              task.URL,
 		MaxTimeout:       e.maxTimeoutMs,
 		ReturnScreenshot: wantScreenshot,
 		WaitInSeconds:    e.waitSeconds,
-	}
-	if len(cookies) > 0 {
-		req.Cookies = toFlareCookies(cookies)
 	}
 	if e.proxy != nil {
 		if e.proxyHasAuth {
@@ -201,34 +251,5 @@ func (e *PwExtractor) fetchSolution(ctx context.Context, task models.Task, wantS
 		baseURL = parsed
 	}
 
-	if len(cookies) > 0 {
-		newCookies := make([][2]string, 0, len(resp.Solution.Cookies))
-		for _, cook := range resp.Solution.Cookies {
-			newCookies = append(newCookies, [2]string{cook.Name, cook.Value})
-		}
-		if err := e.cookieManager.UpdateCookies(task.URL, cookieStr, newCookies); err != nil {
-			log.Errorf("cookie manager update: %v", err)
-		}
-	}
-
 	return resp.Solution, baseURL, nil
-}
-
-func (e *PwExtractor) extractCookies(headers map[string]string, taskURL string) (string, [][2]string) {
-	cookieStr := ""
-	cookies := make([][2]string, 0)
-	if headers == nil {
-		return cookieStr, cookies
-	}
-	if v, ok := headers["Cookie"]; ok && len(v) > 0 {
-		cookieStr = v
-		found, err := e.cookieManager.GetCookies(taskURL, v)
-		if err != nil {
-			log.Errorf("cookie manager get: %v", err)
-		} else {
-			cookies = found
-		}
-		log.Debugf("Found cookies, count=%d", len(cookies))
-	}
-	return cookieStr, cookies
 }

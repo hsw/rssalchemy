@@ -14,24 +14,34 @@ import (
 	"github.com/egor3f/rssalchemy/internal/validators"
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/feeds"
+	"github.com/jellydator/ttlcache/v3"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/gommon/log"
 	"golang.org/x/time/rate"
 	"google.golang.org/protobuf/proto"
 	"html"
 	"io"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
 const (
-	taskTimeout = 1 * time.Minute
 	minLifetime = time.Duration(0)
 	maxLifetime = 24 * time.Hour
+
+	maxSpecsParamLen = 16 * 1024 // encoded specs param, bytes
+	maxSpecsSize     = 64 * 1024 // decompressed specs, bytes
+
+	rateLimitTTL      = 10 * time.Minute
+	rateLimitCapacity = 10000
 )
+
+// errInvalidTaskURL rejects a URL submitted for extraction or screenshot
+// that is not an absolute http(s) URL with a non-empty host.
+var errInvalidTaskURL = errors.New("url must be an absolute http(s) url with a host")
 
 type Handler struct {
 	validate       *validator.Validate
@@ -39,8 +49,7 @@ type Handler struct {
 	cache          adapters.Cache
 	rateLimit      rate.Limit
 	rateLimitBurst int
-	limits         map[string]*rate.Limiter
-	limitsMu       sync.RWMutex
+	limits         *ttlcache.Cache[string, *rate.Limiter]
 	debug          bool
 }
 
@@ -53,8 +62,11 @@ func New(wq adapters.WorkQueue, cache adapters.Cache, rateLimit rate.Limit, rate
 		cache:          cache,
 		rateLimit:      rateLimit,
 		rateLimitBurst: rateLimitBurst,
-		limits:         make(map[string]*rate.Limiter),
-		debug:          debug,
+		limits: ttlcache.New[string, *rate.Limiter](
+			ttlcache.WithTTL[string, *rate.Limiter](rateLimitTTL),
+			ttlcache.WithCapacity[string, *rate.Limiter](rateLimitCapacity),
+		),
+		debug: debug,
 	}
 	h.validate = validator.New(validator.WithRequiredStructEnabled())
 	if err := h.validate.RegisterValidation("selector", validators.ValidateSelector); err != nil {
@@ -73,6 +85,9 @@ func (h *Handler) handleRender(c echo.Context) error {
 	specs, err := h.decodeSpecs(specsParam)
 	if err != nil {
 		return echo.NewHTTPError(400, fmt.Errorf("decode specs: %w", err))
+	}
+	if !validators.IsHTTPURL(specs.Url) {
+		return echo.NewHTTPError(400, errInvalidTaskURL)
 	}
 
 	extractFrom, ok := map[pb.ExtractFrom]models.ExtractFrom{
@@ -96,7 +111,6 @@ func (h *Handler) handleRender(c echo.Context) error {
 		CreatedAttributeName: specs.CreatedAttributeName,
 		SelectorContent:      specs.SelectorContent,
 		SelectorEnclosure:    specs.SelectorEnclosure,
-		Headers:              extractHeaders(c),
 	}
 
 	cacheLifetime, err := time.ParseDuration(specs.CacheLifetime)
@@ -113,7 +127,8 @@ func (h *Handler) handleRender(c echo.Context) error {
 		cacheLifetime = 0
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(context.Background(), taskTimeout)
+	// client disconnect cancels the wait
+	timeoutCtx, cancel := context.WithTimeout(c.Request().Context(), models.TaskTimeout)
 	defer cancel()
 
 	encodedTask, err := json.Marshal(task)
@@ -132,7 +147,7 @@ func (h *Handler) handleRender(c echo.Context) error {
 		}
 		taskResultBytes, err = h.workQueue.Enqueue(timeoutCtx, task.CacheKey(), encodedTask)
 		if err != nil {
-			return echo.NewHTTPError(500, fmt.Errorf("task enqueue failed: %v", err))
+			return enqueueError(err)
 		}
 	}
 
@@ -153,17 +168,16 @@ func (h *Handler) handleRender(c echo.Context) error {
 
 func (h *Handler) handlePageScreenshot(c echo.Context) error {
 	pageUrl := c.QueryParam("url")
-	if _, err := url.Parse(pageUrl); err != nil {
-		return echo.NewHTTPError(400, "url is invalid or missing")
+	if !validators.IsHTTPURL(pageUrl) {
+		return echo.NewHTTPError(400, errInvalidTaskURL)
 	}
 
 	task := models.Task{
 		TaskType: models.TaskTypePageScreenshot,
 		URL:      pageUrl,
-		Headers:  extractHeaders(c),
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(context.Background(), taskTimeout)
+	timeoutCtx, cancel := context.WithTimeout(c.Request().Context(), models.TaskTimeout)
 	defer cancel()
 
 	encodedTask, err := json.Marshal(task)
@@ -177,7 +191,7 @@ func (h *Handler) handlePageScreenshot(c echo.Context) error {
 
 	taskResultBytes, err := h.workQueue.Enqueue(timeoutCtx, task.CacheKey(), encodedTask)
 	if err != nil {
-		return echo.NewHTTPError(500, fmt.Errorf("queued cache failed: %v", err))
+		return enqueueError(err)
 	}
 
 	var result models.ScreenshotTaskResult
@@ -187,24 +201,49 @@ func (h *Handler) handlePageScreenshot(c echo.Context) error {
 	return c.Blob(200, "image/png", result.Image)
 }
 
-func (h *Handler) checkRateLimit(c echo.Context) bool {
-	h.limitsMu.RLock()
-	limiter, ok := h.limits[c.RealIP()]
-	h.limitsMu.RUnlock()
-	if !ok {
-		h.limitsMu.Lock()
-		limiter, ok = h.limits[c.RealIP()]
-		if !ok {
-			limiter = rate.NewLimiter(h.rateLimit, h.rateLimitBurst)
-			h.limits[c.RealIP()] = limiter
-		}
-		h.limitsMu.Unlock()
+// enqueueError maps a work queue error to an HTTP error: a failure reported
+// by the worker is 502, no result in time is 504.
+func enqueueError(err error) error {
+	var taskErr *adapters.TaskError
+	switch {
+	case errors.As(err, &taskErr):
+		return echo.NewHTTPError(502, taskErr.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return echo.NewHTTPError(504, "task timed out")
+	default:
+		return echo.NewHTTPError(500, fmt.Errorf("task enqueue failed: %v", err))
 	}
-	log.Debugf("Rate limiter for ip=%s tokens=%f", c.RealIP(), limiter.Tokens())
+}
+
+func (h *Handler) checkRateLimit(c echo.Context) bool {
+	key := rateLimitKey(c.RealIP())
+	item, _ := h.limits.GetOrSetFunc(key, func() *rate.Limiter {
+		return rate.NewLimiter(h.rateLimit, h.rateLimitBurst)
+	})
+	limiter := item.Value()
+	log.Debugf("Rate limiter for key=%s tokens=%f", key, limiter.Tokens())
 	return limiter.Allow()
 }
 
+// rateLimitKey returns the IPv4 address itself or the /64 prefix for IPv6.
+// Unparseable input is returned as is.
+func rateLimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
+}
+
 func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {
+	if len(specsParam) > maxSpecsParamLen {
+		return nil, fmt.Errorf("specs param too long: %d > %d", len(specsParam), maxSpecsParamLen)
+	}
+
 	var err error
 	version := 0
 	paramSplit := strings.Split(specsParam, ":")
@@ -221,9 +260,13 @@ func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {
 		return nil, fmt.Errorf("failed to decode specs: %w", err)
 	}
 	rc := flate.NewReader(bytes.NewReader(decodedSpecsParam))
-	decodedSpecsParam, err = io.ReadAll(rc)
+	defer rc.Close()
+	decodedSpecsParam, err = io.ReadAll(io.LimitReader(rc, maxSpecsSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to unzip specs: %w", err)
+	}
+	if len(decodedSpecsParam) > maxSpecsSize {
+		return nil, fmt.Errorf("decompressed specs too large: > %d", maxSpecsSize)
 	}
 
 	specs := &pb.Specs{}
@@ -253,9 +296,10 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 	}
 	feed := feeds.Feed{
 		Title:   html.EscapeString(result.Title),
-		Link:    &feeds.Link{Href: task.URL},
+		Link:    &feeds.Link{Href: safeHTTPURL(task.URL)},
 		Updated: feedTS,
 	}
+	var authorLinks []string
 	for _, item := range result.Items {
 		itemUrl, err := url.Parse(item.Link)
 		if err != nil {
@@ -272,10 +316,10 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 			id += "?" + itemUrl.RawQuery
 		}
 		content := item.Content
-		description := item.Description
+		// description is plain text from the selector: escape it before any markup is added
+		description := html.EscapeString(item.Description)
 		var enclosure *feeds.Enclosure
-		if item.Enclosure != "" {
-			enclosureURL := absURL(item.Enclosure, task.URL)
+		if enclosureURL := safeHTTPURL(absURL(item.Enclosure, task.URL)); enclosureURL != "" {
 			enclosure = &feeds.Enclosure{Url: enclosureURL}
 			escapedURL := html.EscapeString(enclosureURL)
 			imageHTML := fmt.Sprintf(`<img src="%s" alt="" />`, escapedURL)
@@ -288,7 +332,7 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 		feed.Items = append(feed.Items, &feeds.Item{
 			Id:          id,
 			Title:       html.EscapeString(item.Title),
-			Link:        &feeds.Link{Href: item.Link},
+			Link:        &feeds.Link{Href: safeHTTPURL(item.Link)},
 			Author:      &feeds.Author{Name: item.AuthorName},
 			Description: description,
 			Created:     item.Created,
@@ -296,15 +340,17 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 			Enclosure:   enclosure,
 			Content:     content,
 		})
+		authorLinks = append(authorLinks, safeHTTPURL(item.AuthorLink))
 	}
 	if len(feed.Items) == 0 {
 		return "", fmt.Errorf("empty feed")
 	}
 	atomFeed := (&feeds.Atom{Feed: &feed}).AtomFeed()
-	atomFeed.Icon = result.Icon
+	atomFeed.Icon = safeHTTPURL(result.Icon)
+	// feeds.Author has no uri, set it on the atom entries; authorLinks[i] belongs to feed.Items[i]
 	for i, entry := range atomFeed.Entries {
 		if entry.Author != nil {
-			entry.Author.Uri = result.Items[i].AuthorLink
+			entry.Author.Uri = authorLinks[i]
 		}
 	}
 	atom, err := feeds.ToXML(atomFeed)
@@ -314,14 +360,12 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 	return atom, nil
 }
 
-func extractHeaders(c echo.Context) map[string]string {
-	headers := make(map[string]string)
-	for _, hName := range []string{"Accept-Language", "Cookie"} {
-		if len(c.Request().Header.Get(hName)) > 0 {
-			headers[hName] = c.Request().Header.Get(hName)
-		}
+// safeHTTPURL returns raw if it is an absolute http(s) URL with a host, otherwise "".
+func safeHTTPURL(raw string) string {
+	if !validators.IsHTTPURL(raw) {
+		return ""
 	}
-	return headers
+	return raw
 }
 
 // returns the first non-zero time formatted as a string or ""

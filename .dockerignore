@@ -1,0 +1,15 @@
+# keep secrets and local artifacts out of the docker build context
+.git
+.idea
+deploy/.env
+.env.dev
+**/node_modules
+frontend/wizard-vue/dist
+frontend/wizard-vue/.vite
+docs
+trash
+test_tasks
+*.prof
+fgtrace*.json
+task*.json
+screenshot*.png

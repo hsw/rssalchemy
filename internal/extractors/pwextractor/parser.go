@@ -3,16 +3,26 @@ package pwextractor
 import (
 	"fmt"
 	"github.com/egor3f/rssalchemy/internal/models"
+	"github.com/egor3f/rssalchemy/internal/validators"
 	"github.com/ericchiang/css"
 	"github.com/labstack/gommon/log"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxTitleLen       = 1 << 10
+	maxDescriptionLen = 16 << 10
+	maxContentLen     = 64 << 10
 )
 
 type htmlParser struct {
 	task       models.Task
 	dateParser DateParser
 	baseURL    *urlParts
+	maxPosts   int
 }
 
 func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
@@ -22,7 +32,7 @@ func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
 	}
 
 	var result models.TaskResult
-	result.Title = textFromSelector(doc, "title")
+	result.Title = truncateText(textFromSelector(doc, "title"), maxTitleLen)
 
 	icon, err := firstAttr(doc, "link[rel=apple-touch-icon]", "href")
 	if err != nil {
@@ -41,6 +51,10 @@ func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
 	log.Debugf("Posts count=%d", len(postNodes))
 
 	for _, post := range postNodes {
+		if len(result.Items) >= p.maxPosts {
+			log.Debugf("posts limit %d reached, skip the rest", p.maxPosts)
+			break
+		}
 		item, err := p.extractPost(post)
 		if err != nil {
 			log.Errorf("extract post fields: %v", err)
@@ -61,22 +75,22 @@ func (p *htmlParser) parse(htmlStr string) (*models.TaskResult, error) {
 func (p *htmlParser) extractPost(post *html.Node) (models.FeedItem, error) {
 	var item models.FeedItem
 
-	item.Title = textFromSelector(post, p.task.SelectorTitle)
+	item.Title = truncateText(textFromSelector(post, p.task.SelectorTitle), maxTitleLen)
 	log.Debugf("---- POST: %s ----", item.Title)
 
 	item.Link = absURL(attrFromSelector(post, p.task.SelectorLink, "href"), p.baseURL)
 
 	if len(p.task.SelectorDescription) > 0 {
-		item.Description = textFromSelector(post, p.task.SelectorDescription)
+		item.Description = truncateText(textFromSelector(post, p.task.SelectorDescription), maxDescriptionLen)
 	}
 
 	if len(p.task.SelectorAuthor) > 0 {
-		item.AuthorName = textFromSelector(post, p.task.SelectorAuthor)
+		item.AuthorName = truncateText(textFromSelector(post, p.task.SelectorAuthor), maxTitleLen)
 		item.AuthorLink = absURL(attrFromSelector(post, p.task.SelectorAuthor, "href"), p.baseURL)
 	}
 
 	if len(p.task.SelectorContent) > 0 {
-		item.Content = extractContentFromSelector(post, p.task.SelectorContent, p.baseURL)
+		item.Content = truncateHTML(extractContentFromSelector(post, p.task.SelectorContent, p.baseURL), maxContentLen)
 	}
 
 	if len(p.task.SelectorEnclosure) > 0 {
@@ -104,13 +118,31 @@ func (p *htmlParser) extractPost(post *html.Node) (models.FeedItem, error) {
 }
 
 func selectNodes(root *html.Node, selector string) ([]*html.Node, error) {
-	if strings.TrimSpace(selector) == "" {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
 		return nil, fmt.Errorf("selector is empty")
+	}
+	if validators.IsScopeSelector(selector) {
+		return []*html.Node{root}, nil
+	}
+	if !validators.IsSupportedSelector(selector) {
+		return nil, fmt.Errorf("unsupported selector: %s", selector)
 	}
 	sel, err := css.Parse(selector)
 	if err != nil {
 		return nil, err
 	}
+	return safeSelect(sel, root)
+}
+
+// safeSelect matches sel, turning a panic of the css fork (it panics on
+// :has() and :scope while matching) into an error.
+func safeSelect(sel *css.Selector, root *html.Node) (nodes []*html.Node, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			nodes, err = nil, fmt.Errorf("select: %v", r)
+		}
+	}()
 	return sel.Select(root), nil
 }
 
@@ -175,4 +207,60 @@ func nodeAttr(n *html.Node, name string) string {
 		}
 	}
 	return ""
+}
+
+// truncateText cuts s to at most maxBytes bytes without splitting a UTF-8 sequence.
+func truncateText(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// truncateHTML cuts generated content to at most maxBytes bytes. A trailing partially
+// cut tag or entity is dropped and tags left open by the cut are closed.
+func truncateHTML(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	limit := maxBytes
+	for limit > 0 {
+		out := closeTags(cutMarkup(truncateText(s, limit)))
+		if len(out) <= maxBytes {
+			return out
+		}
+		limit -= len(out) - maxBytes
+	}
+	return ""
+}
+
+// cutMarkup drops a trailing partial tag ("<b") or entity ("&am").
+func cutMarkup(s string) string {
+	if lt := strings.LastIndexByte(s, '<'); lt > strings.LastIndexByte(s, '>') {
+		s = s[:lt]
+	}
+	if amp := strings.LastIndexByte(s, '&'); amp > strings.LastIndexByte(s, ';') {
+		s = s[:amp]
+	}
+	return s
+}
+
+// closeTags re-renders an html fragment, which closes unclosed elements.
+func closeTags(s string) string {
+	body := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
+	nodes, err := html.ParseFragment(strings.NewReader(s), body)
+	if err != nil {
+		return s
+	}
+	var b strings.Builder
+	for _, n := range nodes {
+		if err := html.Render(&b, n); err != nil {
+			return s
+		}
+	}
+	return b.String()
 }
