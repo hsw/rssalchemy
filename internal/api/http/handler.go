@@ -28,7 +28,6 @@ import (
 )
 
 const (
-	taskTimeout = 1 * time.Minute
 	minLifetime = time.Duration(0)
 	maxLifetime = 24 * time.Hour
 
@@ -116,7 +115,7 @@ func (h *Handler) handleRender(c echo.Context) error {
 		cacheLifetime = 0
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(context.Background(), taskTimeout)
+	timeoutCtx, cancel := context.WithTimeout(context.Background(), models.TaskTimeout)
 	defer cancel()
 
 	encodedTask, err := json.Marshal(task)
@@ -166,7 +165,7 @@ func (h *Handler) handlePageScreenshot(c echo.Context) error {
 		Headers:  extractHeaders(c),
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(context.Background(), taskTimeout)
+	timeoutCtx, cancel := context.WithTimeout(context.Background(), models.TaskTimeout)
 	defer cancel()
 
 	encodedTask, err := json.Marshal(task)

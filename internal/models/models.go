@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// TaskTimeout is how long the webserver waits for a task result.
+// The worker drops queued tasks older than this: nobody waits for them anymore.
+const TaskTimeout = 1 * time.Minute
+
 type TaskType string
 
 const (

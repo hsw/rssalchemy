@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/egor3f/rssalchemy/internal/adapters"
+	"github.com/egor3f/rssalchemy/internal/models"
 	"github.com/labstack/gommon/log"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -22,6 +23,45 @@ type NatsAdapter struct {
 	running   map[string]struct{}
 }
 
+const (
+	streamMaxAge        = 2 * time.Minute
+	streamMaxMsgs       = 1000
+	consumerAckWait     = 2 * time.Minute
+	consumerMaxDeliver  = 2
+	consumerMaxAckPend  = 1
+	consumerDurableName = "worker"
+)
+
+// streamConfig bounds the task queue: old tasks expire, and a flood of tasks
+// evicts the oldest ones instead of growing the stream without limit.
+func streamConfig(streamName string) jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name:        streamName,
+		Subjects:    []string{fmt.Sprintf("%s.>", streamName)},
+		Retention:   jetstream.WorkQueuePolicy,
+		AllowDirect: true,
+		MaxAge:      streamMaxAge,
+		MaxMsgs:     streamMaxMsgs,
+		Discard:     jetstream.DiscardOld,
+	}
+}
+
+// consumerConfig processes tasks one at a time and redelivers a task at most once.
+func consumerConfig() jetstream.ConsumerConfig {
+	return jetstream.ConsumerConfig{
+		Durable:       consumerDurableName,
+		AckWait:       consumerAckWait,
+		MaxDeliver:    consumerMaxDeliver,
+		MaxAckPending: consumerMaxAckPend,
+	}
+}
+
+// isExpired reports whether a task published at ts is older than timeout,
+// so its result is no longer awaited by anyone.
+func isExpired(ts, now time.Time, timeout time.Duration) bool {
+	return now.Sub(ts) > timeout
+}
+
 func New(natsc *nats.Conn, streamName string) (*NatsAdapter, error) {
 	na := NatsAdapter{}
 	var err error
@@ -36,12 +76,7 @@ func New(natsc *nats.Conn, streamName string) (*NatsAdapter, error) {
 		return nil, fmt.Errorf("create jetstream: %w", err)
 	}
 
-	na.jstream, err = na.jets.CreateOrUpdateStream(context.TODO(), jetstream.StreamConfig{
-		Name:        streamName,
-		Subjects:    []string{fmt.Sprintf("%s.>", streamName)},
-		Retention:   jetstream.WorkQueuePolicy,
-		AllowDirect: true,
-	})
+	na.jstream, err = na.jets.CreateOrUpdateStream(context.TODO(), streamConfig(streamName))
 	if err != nil {
 		return nil, fmt.Errorf("create js stream: %w", err)
 	}
@@ -132,9 +167,7 @@ func (na *NatsAdapter) ConsumeQueue(
 	ctx context.Context,
 	taskFunc func(taskPayload []byte) (cacheKey string, result []byte, err error),
 ) error {
-	cons, err := na.jstream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
-		Durable: "worker",
-	})
+	cons, err := na.jstream.CreateOrUpdateConsumer(ctx, consumerConfig())
 	if err != nil {
 		return fmt.Errorf("create js consumer: %w", err)
 	}
@@ -145,6 +178,13 @@ func (na *NatsAdapter) ConsumeQueue(
 			return
 		}
 		seq := metadata.Sequence.Stream
+		if isExpired(metadata.Timestamp, time.Now(), models.TaskTimeout) {
+			log.Warnf("task seq=%d expired (published %s), dropping", seq, metadata.Timestamp)
+			if err := msg.Term(); err != nil {
+				log.Errorf("term expired seq=%d: %v", seq, err)
+			}
+			return
+		}
 		if err := msg.InProgress(); err != nil {
 			log.Errorf("task seq=%d inProgress: %v", seq, err)
 		}

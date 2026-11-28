@@ -290,13 +290,13 @@
 - Modify: `internal/models/models.go`
 - Modify: `internal/api/http/handler.go`
 
-- [ ] Тест (падает): `streamConfig()` и `consumerConfig()` (чистые функции) содержат `MaxAge=2m`, `MaxMsgs=1000`, `Discard=DiscardOld`, `AckWait=2m`, `MaxDeliver=2`, `MaxAckPending=1`
-- [ ] Тест (падает): `isExpired(ts, now, timeout)`: true, если задача старше `TaskTimeout`, false для свежей
-- [ ] Перенести `taskTimeout` в `models.TaskTimeout`, использовать в handler и natsadapter
-- [ ] В обработчике consumer: `msg.Metadata()`, при `isExpired(meta.Timestamp, …)` вызывается `Term` и задача не обрабатывается
-- [ ] Применить конфиги через `CreateOrUpdateStream`/`CreateOrUpdateConsumer`, чтобы деплой не требовал ручной очистки
-- [ ] ➕ Отложено и записано в отчёт: периодический `InProgress` и `NakWithDelay` вместо `time.Sleep` лимитера. Сон до ~20 с плюс FlareSolverr до 65 с укладываются в `AckWait=2m`
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): `streamConfig()` и `consumerConfig()` (чистые функции) содержат `MaxAge=2m`, `MaxMsgs=1000`, `Discard=DiscardOld`, `AckWait=2m`, `MaxDeliver=2`, `MaxAckPending=1`
+- [x] Тест (падает): `isExpired(ts, now, timeout)`: true, если задача старше `TaskTimeout`, false для свежей
+- [x] Перенести `taskTimeout` в `models.TaskTimeout`, использовать в handler и natsadapter
+- [x] В обработчике consumer: `msg.Metadata()`, при `isExpired(meta.Timestamp, …)` вызывается `Term` и задача не обрабатывается
+- [x] Применить конфиги через `CreateOrUpdateStream`/`CreateOrUpdateConsumer`, чтобы деплой не требовал ручной очистки
+- [x] ➕ Отложено и записано в отчёт: периодический `InProgress` и `NakWithDelay` вместо `time.Sleep` лимитера. Сон до ~20 с плюс FlareSolverr до 65 с укладываются в `AckWait=2m`
+- [x] run tests - must pass before next task
 
 ### Task 9: D5/X4 — rate-limit с вытеснением и доверенный real-IP
 
