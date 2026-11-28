@@ -14,7 +14,7 @@ This repository is a fork of `https://github.com/egor3f/rssalchemy`.
 Notable changes in this fork:
 - Replaced the embedded Playwright browser with FlareSolverr (https://github.com/FlareSolverr/FlareSolverr) for page rendering and screenshots.
 - Updated deployment to include a `flaresolverr` service and related configuration (`FLARESOLVERR_URL`, timeouts, wait).
-- Security fixes after the 2026-11-28 audit ([report](docs/security-audit-2026-11-28.md)):
+- Security fixes after the 2026-11-28 audit:
   - cookies are disabled: incoming `Cookie` header is not forwarded, cookie storage is removed (presets that require cookies do not work); the NATS KV bucket `cookie_manager_store` with cookies stored by earlier versions is deleted when the webserver or worker starts;
   - adblock is removed (it was dead code);
   - deploy networks are isolated: `flaresolverr` shares a network only with `worker` and cannot reach `redis`/`nats`; `redis`/`nats` sit in an internal network; `webserver` and `worker` run as nonroot with `cap_drop: ALL` and read-only rootfs (`nats`, `redis` and `flaresolverr` use their images' defaults);
