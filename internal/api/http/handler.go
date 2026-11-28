@@ -31,6 +31,9 @@ const (
 	taskTimeout = 1 * time.Minute
 	minLifetime = time.Duration(0)
 	maxLifetime = 24 * time.Hour
+
+	maxSpecsParamLen = 16 * 1024 // encoded specs param, bytes
+	maxSpecsSize     = 64 * 1024 // decompressed specs, bytes
 )
 
 type Handler struct {
@@ -205,6 +208,10 @@ func (h *Handler) checkRateLimit(c echo.Context) bool {
 }
 
 func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {
+	if len(specsParam) > maxSpecsParamLen {
+		return nil, fmt.Errorf("specs param too long: %d > %d", len(specsParam), maxSpecsParamLen)
+	}
+
 	var err error
 	version := 0
 	paramSplit := strings.Split(specsParam, ":")
@@ -221,9 +228,12 @@ func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {
 		return nil, fmt.Errorf("failed to decode specs: %w", err)
 	}
 	rc := flate.NewReader(bytes.NewReader(decodedSpecsParam))
-	decodedSpecsParam, err = io.ReadAll(rc)
+	decodedSpecsParam, err = io.ReadAll(io.LimitReader(rc, maxSpecsSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to unzip specs: %w", err)
+	}
+	if len(decodedSpecsParam) > maxSpecsSize {
+		return nil, fmt.Errorf("decompressed specs too large: > %d", maxSpecsSize)
 	}
 
 	specs := &pb.Specs{}

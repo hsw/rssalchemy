@@ -207,11 +207,11 @@
 - Modify: `internal/api/http/handler.go`
 - Create: `internal/api/http/handler_test.go`
 
-- [ ] Тест (падает): `decodeSpecs` на deflate-бомбе (1 МБ нулей сжимается примерно в 1 КБ) возвращает ошибку
-- [ ] Тест: specsParam длиннее 16 КБ даёт ошибку
-- [ ] Тест: эталонный валидный specs (proto + deflate + base64, захардкоженная строка реального фида) декодируется в ожидаемые поля. Это гарантия неизменности формата URL
-- [ ] Реализовать лимиты `maxSpecsParamLen` и `maxSpecsSize` в `decodeSpecs`
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): `decodeSpecs` на deflate-бомбе (1 МБ нулей сжимается примерно в 1 КБ) возвращает ошибку
+- [x] Тест: specsParam длиннее 16 КБ даёт ошибку
+- [x] Тест: эталонный валидный specs (proto + deflate + base64, захардкоженная строка реального фида) декодируется в ожидаемые поля. Это гарантия неизменности формата URL
+- [x] Реализовать лимиты `maxSpecsParamLen` и `maxSpecsSize` в `decodeSpecs`
+- [x] run tests - must pass before next task
 
 ### Task 4: C1 — убрать пересылку Cookie, отключить cookie manager
 
