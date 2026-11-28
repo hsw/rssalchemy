@@ -109,6 +109,9 @@ func main() {
 			result, err = pwe.Extract(task)
 		case models.TaskTypePageScreenshot:
 			result, err = pwe.Screenshot(task)
+		default:
+			errRet = fmt.Errorf("unknown task type: %q", task.TaskType)
+			return
 		}
 		if err != nil {
 			errRet = fmt.Errorf("task processing: %w", err)

@@ -2,7 +2,10 @@ package models
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"sort"
+	"strconv"
 	"time"
 )
 
@@ -41,18 +44,37 @@ type Task struct {
 	Headers              map[string]string
 }
 
+// CacheKey returns a key identifying the task result. Every field is written
+// with a length prefix so that different field splits never collide.
 func (t Task) CacheKey() string {
 	h := sha256.New()
-	h.Write([]byte(t.URL))
-	h.Write([]byte(t.SelectorPost))
-	h.Write([]byte(t.SelectorTitle))
-	h.Write([]byte(t.SelectorLink))
-	h.Write([]byte(t.SelectorDescription))
-	h.Write([]byte(t.SelectorAuthor))
-	h.Write([]byte(t.SelectorCreated))
-	h.Write([]byte(t.SelectorContent))
-	h.Write([]byte(t.SelectorEnclosure))
-	h.Write([]byte(fmt.Sprintf("%+v", t.Headers)))
+	writeField := func(s string) {
+		var lenBuf [8]byte
+		binary.BigEndian.PutUint64(lenBuf[:], uint64(len(s)))
+		h.Write(lenBuf[:])
+		h.Write([]byte(s))
+	}
+	writeField(t.URL)
+	writeField(t.SelectorPost)
+	writeField(t.SelectorTitle)
+	writeField(t.SelectorLink)
+	writeField(t.SelectorDescription)
+	writeField(t.SelectorAuthor)
+	writeField(t.SelectorCreated)
+	writeField(strconv.Itoa(int(t.CreatedExtractFrom)))
+	writeField(t.CreatedAttributeName)
+	writeField(t.SelectorContent)
+	writeField(t.SelectorEnclosure)
+	headerNames := make([]string, 0, len(t.Headers))
+	for k := range t.Headers {
+		headerNames = append(headerNames, k)
+	}
+	sort.Strings(headerNames)
+	writeField(strconv.Itoa(len(headerNames)))
+	for _, k := range headerNames {
+		writeField(k)
+		writeField(t.Headers[k])
+	}
 	return fmt.Sprintf("%s_%x", t.TaskType, h.Sum(nil))
 }
 

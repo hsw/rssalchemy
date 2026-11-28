@@ -337,11 +337,11 @@
 - Create: `internal/models/models_test.go`
 - Modify: `cmd/worker/worker.go`
 
-- [ ] Тест (падает): задачи, отличающиеся только `CreatedExtractFrom` или `CreatedAttributeName`, дают разные `CacheKey`
-- [ ] Тест (падает): `URL="…/pag", SelectorPost="e.p"` и `URL="…/page", SelectorPost=".p"` дают разные ключи
-- [ ] Реализовать `CacheKey` с length-prefix для каждого поля
-- [ ] В worker добавить в switch `default` с ошибкой. Если обработчик выносится в функцию, покрыть его тестом
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): задачи, отличающиеся только `CreatedExtractFrom` или `CreatedAttributeName`, дают разные `CacheKey`
+- [x] Тест (падает): `URL="…/pag", SelectorPost="e.p"` и `URL="…/page", SelectorPost=".p"` дают разные ключи
+- [x] Реализовать `CacheKey` с length-prefix для каждого поля
+- [x] В worker добавить в switch `default` с ошибкой. Если обработчик выносится в функцию, покрыть его тестом
+- [x] run tests - must pass before next task
 
 ### Task 12: X3 — security-заголовки
 
