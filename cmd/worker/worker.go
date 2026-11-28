@@ -57,7 +57,8 @@ func main() {
 	cookieManager := dummy.New()
 
 	redisClient := redis.NewClient(&redis.Options{
-		Addr: cfg.RedisUrl,
+		Addr:     cfg.RedisUrl,
+		Password: cfg.RedisPassword,
 	})
 	defer func() {
 		if err := redisClient.Close(); err != nil {

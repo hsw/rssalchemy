@@ -1,5 +1,15 @@
+x-hardening: &hardening
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  read_only: true
+  tmpfs:
+    - /tmp
+
 services:
   webserver:
+    <<: *hardening
     build:
       context: ../
       dockerfile: deploy/Dockerfile_webserver
@@ -8,9 +18,13 @@ services:
       - nats
     ports:
       - "127.0.0.1:8080:8080"
+    networks:
+      - front
+      - back
     restart: unless-stopped
 
   worker:
+    <<: *hardening
     build:
       context: ../
       dockerfile: deploy/Dockerfile_worker
@@ -21,27 +35,46 @@ services:
       - flaresolverr
     deploy:
       replicas: 1
+    networks:
+      - back
+      - browser
     restart: unless-stopped
 
   nats:
-    image: nats:2.10
+    image: nats:2.15.3
     command: "-config /nats_config.conf"
+    env_file: .env
     volumes:
       - ./nats_config.conf:/nats_config.conf:ro
       - natsdata:/data
+    networks:
+      - back
     restart: unless-stopped
 
   redis:
-    image: redis:7.4
+    image: redis:7.4.12
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"]
+    networks:
+      - back
     restart: unless-stopped
 
+  # only in the "browser" network: no route to redis and nats
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
     environment:
       - LOG_LEVEL=info
-    ports:
-      - "127.0.0.1:8191:8191"
+    networks:
+      - browser
     restart: unless-stopped
+
+networks:
+  # published port of webserver
+  front:
+  # internal services, no external access
+  back:
+    internal: true
+  # worker and flaresolverr, has internet access
+  browser:
 
 volumes:
   natsdata:

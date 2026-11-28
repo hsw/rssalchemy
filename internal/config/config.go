@@ -14,6 +14,7 @@ type Config struct {
 	WebserverAddress string `env:"WEBSERVER_ADDRESS" env-default:"0.0.0.0:5000" validate:"hostname_port"`
 	NatsUrl          string `env:"NATS_URL" env-default:"nats://localhost:4222" validate:"url"`
 	RedisUrl         string `env:"REDIS_URL" env-default:"localhost:6379" validate:"url"`
+	RedisPassword    string `env:"REDIS_PASSWORD" env-default:""`
 	Debug            bool   `env:"DEBUG"`
 	// Format: scheme://user:pass@host:port (supported schemes: http, https, socks)
 	Proxy           string `env:"PROXY" env-default:"" validate:"omitempty,proxy"`
@@ -53,7 +54,7 @@ func Read() (Config, error) {
 	}
 	err = validate.Struct(cfg)
 	if err == nil {
-		fmt.Printf("Config: %+v\n", cfg)
+		fmt.Printf("Config: %s\n", cfg)
 	}
 	return cfg, err
 }
@@ -65,4 +66,35 @@ func validateProxy(fl validator.FieldLevel) bool {
 	validSchemes := []string{"http", "https", "socks"}
 	pUrl, err := url.Parse(fl.Field().String())
 	return err == nil && slices.Contains(validSchemes, pUrl.Scheme) && pUrl.Opaque == "" && pUrl.Path == ""
+}
+
+// String returns config representation with secrets masked.
+// Value receiver, so it is used for both Config and *Config in fmt verbs.
+func (c Config) String() string {
+	type plain Config // no String method, prevents recursion
+	masked := plain(c)
+	masked.NatsUrl = maskURL(c.NatsUrl)
+	masked.RedisUrl = maskURL(c.RedisUrl)
+	masked.Proxy = maskURL(c.Proxy)
+	masked.FlareSolverrURL = maskURL(c.FlareSolverrURL)
+	if masked.RedisPassword != "" {
+		masked.RedisPassword = "***"
+	}
+	return fmt.Sprintf("%+v", masked)
+}
+
+// maskURL replaces userinfo of URL with xxxxx. Unparseable value is masked entirely.
+func maskURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "***"
+	}
+	if u.User == nil {
+		return raw
+	}
+	u.User = url.User("xxxxx")
+	return u.String()
 }

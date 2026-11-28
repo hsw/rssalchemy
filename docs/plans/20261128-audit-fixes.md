@@ -367,25 +367,25 @@
 - Create: `internal/config/config_test.go`
 - Modify: `cmd/worker/worker.go`
 
-- [ ] Тест (падает): `Config.String()` (value receiver) при `PROXY=http://u:secret1@h:3128`, `NATS_URL=nats://u:secret2@nats:4222`, `REDIS_PASSWORD=secret3` не содержит ни `secret1`, ни `secret2`, ни `secret3`. `fmt.Sprintf("%+v", cfg)` тоже их не содержит
-- [ ] Реализовать `String()`, добавить `REDIS_PASSWORD` в config, в worker передать его в `redis.Options.Password`
-- [ ] Multi-stage сборка:
+- [x] Тест (падает): `Config.String()` (value receiver) при `PROXY=http://u:secret1@h:3128`, `NATS_URL=nats://u:secret2@nats:4222`, `REDIS_PASSWORD=secret3` не содержит ни `secret1`, ни `secret2`, ни `secret3`. `fmt.Sprintf("%+v", cfg)` тоже их не содержит
+- [x] Реализовать `String()`, добавить `REDIS_PASSWORD` в config, в worker передать его в `redis.Options.Password`
+- [x] Multi-stage сборка:
   - builder `golang:1.27`, runtime `gcr.io/distroless/static-debian12:nonroot`, `CGO_ENABLED=0`;
   - убрать `useradd pwuser` и apt
-- [ ] Compose:
+- [x] Compose:
   - сети `front`, `back` (`internal: true`) и `browser`; flaresolverr только в `browser`, worker в `back` и `browser`, webserver в `front` и `back`;
   - убрать публикацию 8191;
   - для webserver и worker: `cap_drop: [ALL]`, `no-new-privileges`, `read_only`, `tmpfs: /tmp`;
   - удалить `seccomp_profile.json`
-- [ ] NATS: `authorization` из `$NATS_USER`/`$NATS_PASSWORD`, `env_file: .env` у сервиса nats. Redis: `--requirepass ${REDIS_PASSWORD}`
-- [ ] Образы `nats`, `redis`, `flaresolverr` обновить до актуальных patch- или minor-версий и закрепить тегами
-- [ ] `deploy/.env` в `.gitignore` (`git rm --cached`), создать `deploy/.env.example` со всеми переменными, включая `MAX_PAGE_SIZE`, `MAX_POSTS`, `NATS_USER`, `NATS_PASSWORD`, `REDIS_PASSWORD`
-- [ ] Проверка:
+- [x] NATS: `authorization` из `$NATS_USER`/`$NATS_PASSWORD`, `env_file: .env` у сервиса nats. Redis: `--requirepass ${REDIS_PASSWORD}`
+- [x] Образы `nats`, `redis`, `flaresolverr` обновить до актуальных patch- или minor-версий и закрепить тегами
+- [x] `deploy/.env` в `.gitignore` (`git rm --cached`), создать `deploy/.env.example` со всеми переменными, включая `MAX_PAGE_SIZE`, `MAX_POSTS`, `NATS_USER`, `NATS_PASSWORD`, `REDIS_PASSWORD`
+- [x] Проверка:
   - `docker compose config` валиден;
   - `docker compose build` проходит;
   - из контейнера flaresolverr `redis` и `nats` не резолвятся и недоступны;
   - worker подключается к nats/redis с кредами
-- [ ] run tests - must pass before next task
+- [x] run tests - must pass before next task
 
 ### Task 14: Verify acceptance criteria
 - [ ] Verify all requirements from Overview are implemented: каждая находка из аудита закрыта или явно отложена (см. Post-Completion → Отложено)

@@ -6,7 +6,7 @@ RUN npm install
 COPY frontend/wizard-vue ./
 RUN npm run build
 
-FROM golang:1.27
+FROM golang:1.27 AS builder
 
 WORKDIR /app
 
@@ -15,7 +15,11 @@ RUN go mod download
 
 COPY . .
 COPY --from=frontend /buildfront/dist ./frontend/wizard-vue/dist
-RUN go build -o bin/webserver ./cmd/webserver
+RUN CGO_ENABLED=0 go build -trimpath -o /out/webserver ./cmd/webserver
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=builder /out/webserver /app/webserver
 
 EXPOSE 8080
-CMD ["/app/bin/webserver"]
+ENTRYPOINT ["/app/webserver"]
