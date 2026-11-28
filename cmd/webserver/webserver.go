@@ -49,20 +49,6 @@ func main() {
 		log.Panicf("create nats adapter: %v", err)
 	}
 
-	e := echo.New()
-	e.Use(middleware.Logger())
-	if !cfg.Debug {
-		e.Use(middleware.Recover())
-	}
-
-	setIPExtractor(e, cfg)
-
-	cacheGroup := e.Group("", addCacheControlHeader(1*time.Hour))
-	cacheGroup.Use(middleware.StaticWithConfig(middleware.StaticConfig{
-		Root:       wizard_vue.FSPrefix,
-		Filesystem: http.FS(wizard_vue.EmbedFS),
-	}))
-
 	apiHandler := httpApi.New(
 		na,
 		na,
@@ -70,7 +56,7 @@ func main() {
 		cfg.TaskRateLimitBurst,
 		cfg.Debug,
 	)
-	apiHandler.SetupRoutes(e.Group("/api/v1"))
+	e := newEcho(cfg, apiHandler.SetupRoutes)
 
 	go func() {
 		if err := e.Start(cfg.WebserverAddress); err != nil && err != http.ErrServerClosed {
@@ -85,6 +71,35 @@ func main() {
 		e.Logger.Errorf("failed to shutdown server: %v", err)
 	}
 }
+
+// newEcho builds the echo server: middleware, static SPA and API routes registered by setupAPI under /api/v1.
+func newEcho(cfg config.Config, setupAPI func(g *echo.Group)) *echo.Echo {
+	e := echo.New()
+	e.Use(middleware.Logger())
+	if !cfg.Debug {
+		e.Use(middleware.Recover())
+	}
+	e.Use(middleware.SecureWithConfig(middleware.SecureConfig{
+		ContentTypeNosniff:    "nosniff",
+		XFrameOptions:         "DENY",
+		ReferrerPolicy:        "no-referrer",
+		ContentSecurityPolicy: contentSecurityPolicy,
+	}))
+
+	setIPExtractor(e, cfg)
+
+	cacheGroup := e.Group("", addCacheControlHeader(1*time.Hour))
+	cacheGroup.Use(middleware.StaticWithConfig(middleware.StaticConfig{
+		Root:       wizard_vue.FSPrefix,
+		Filesystem: http.FS(wizard_vue.EmbedFS),
+	}))
+
+	setupAPI(e.Group("/api/v1"))
+	return e
+}
+
+// contentSecurityPolicy allows only same-origin resources; images may also come from https (ForkMe banner) and data: URIs.
+const contentSecurityPolicy = "default-src 'self'; img-src 'self' https: data:"
 
 func addCacheControlHeader(ttl time.Duration) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {

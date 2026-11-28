@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/egor3f/rssalchemy/internal/config"
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewIPExtractorRealIPHeader(t *testing.T) {
@@ -65,4 +67,25 @@ func TestNewIPExtractorXFF(t *testing.T) {
 
 	req.RemoteAddr = "172.18.0.1:1234"
 	assert.Equal(t, "198.51.100.7", extract(req))
+}
+
+func TestNewEchoSecurityHeaders(t *testing.T) {
+	e := newEcho(config.Config{}, func(g *echo.Group) {
+		g.GET("/ping", func(c echo.Context) error { return c.String(http.StatusOK, "pong") })
+	})
+	for _, path := range []string{"/", "/api/v1/ping"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+			h := rec.Header()
+			assert.Equal(t, "nosniff", h.Get("X-Content-Type-Options"))
+			assert.Equal(t, "DENY", h.Get("X-Frame-Options"))
+			assert.Equal(t, "no-referrer", h.Get("Referrer-Policy"))
+			csp := h.Get("Content-Security-Policy")
+			assert.Contains(t, csp, "default-src 'self'")
+			assert.Contains(t, csp, "img-src 'self' https: data:")
+		})
+	}
 }

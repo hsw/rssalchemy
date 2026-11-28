@@ -349,10 +349,10 @@
 - Modify: `cmd/webserver/webserver.go`
 - Modify: `cmd/webserver/webserver_test.go`
 
-- [ ] Тест (падает): ответ на `/` и `/api/v1/...` содержит `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` и CSP с `img-src 'self' https: data:`
-- [ ] Подключить `middleware.SecureWithConfig`. Чтобы тест был возможен, настройку echo вынести в функцию
-- [ ] Вручную, после `npm run build` с запущенным webserver: SPA работает, картинка ForkMe отображается, в консоли нет нарушений CSP
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): ответ на `/` и `/api/v1/...` содержит `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` и CSP с `img-src 'self' https: data:`
+- [x] Подключить `middleware.SecureWithConfig`. Чтобы тест был возможен, настройку echo вынести в функцию
+- [x] Вручную, после `npm run build` с запущенным webserver: SPA работает, картинка ForkMe отображается, в консоли нет нарушений CSP (skipped - not automatable: нужен браузер и NATS; статически проверено, что dist/index.html и src не содержат inline-скриптов, inline style-атрибутов и eval)
+- [x] run tests - must pass before next task
 
 ### Task 13: Деплой — сети, nonroot, auth NATS/Redis, маскирование секретов (C4)
 
