@@ -263,9 +263,10 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 	}
 	feed := feeds.Feed{
 		Title:   html.EscapeString(result.Title),
-		Link:    &feeds.Link{Href: task.URL},
+		Link:    &feeds.Link{Href: safeHTTPURL(task.URL)},
 		Updated: feedTS,
 	}
+	var authorLinks []string
 	for _, item := range result.Items {
 		itemUrl, err := url.Parse(item.Link)
 		if err != nil {
@@ -282,10 +283,10 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 			id += "?" + itemUrl.RawQuery
 		}
 		content := item.Content
-		description := item.Description
+		// description is plain text from the selector: escape it before any markup is added
+		description := html.EscapeString(item.Description)
 		var enclosure *feeds.Enclosure
-		if item.Enclosure != "" {
-			enclosureURL := absURL(item.Enclosure, task.URL)
+		if enclosureURL := safeHTTPURL(absURL(item.Enclosure, task.URL)); enclosureURL != "" {
 			enclosure = &feeds.Enclosure{Url: enclosureURL}
 			escapedURL := html.EscapeString(enclosureURL)
 			imageHTML := fmt.Sprintf(`<img src="%s" alt="" />`, escapedURL)
@@ -298,7 +299,7 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 		feed.Items = append(feed.Items, &feeds.Item{
 			Id:          id,
 			Title:       html.EscapeString(item.Title),
-			Link:        &feeds.Link{Href: item.Link},
+			Link:        &feeds.Link{Href: safeHTTPURL(item.Link)},
 			Author:      &feeds.Author{Name: item.AuthorName},
 			Description: description,
 			Created:     item.Created,
@@ -306,15 +307,16 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 			Enclosure:   enclosure,
 			Content:     content,
 		})
+		authorLinks = append(authorLinks, safeHTTPURL(item.AuthorLink))
 	}
 	if len(feed.Items) == 0 {
 		return "", fmt.Errorf("empty feed")
 	}
 	atomFeed := (&feeds.Atom{Feed: &feed}).AtomFeed()
-	atomFeed.Icon = result.Icon
+	atomFeed.Icon = safeHTTPURL(result.Icon)
 	for i, entry := range atomFeed.Entries {
-		if entry.Author != nil {
-			entry.Author.Uri = result.Items[i].AuthorLink
+		if entry.Author != nil && i < len(authorLinks) {
+			entry.Author.Uri = authorLinks[i]
 		}
 	}
 	atom, err := feeds.ToXML(atomFeed)
@@ -322,6 +324,18 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 		return "", fmt.Errorf("feed to xml: %w", err)
 	}
 	return atom, nil
+}
+
+// safeHTTPURL returns raw if it is an absolute http(s) URL with a host, otherwise "".
+func safeHTTPURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return raw
 }
 
 func extractHeaders(c echo.Context) map[string]string {

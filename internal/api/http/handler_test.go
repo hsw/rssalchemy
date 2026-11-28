@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"context"
 	"encoding/base64"
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egor3f/rssalchemy/internal/api/http/pb"
+	"github.com/egor3f/rssalchemy/internal/models"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,4 +95,80 @@ func TestExtractHeadersDropsCookie(t *testing.T) {
 	c := echo.New().NewContext(req, httptest.NewRecorder())
 
 	assert.Equal(t, map[string]string{"Accept-Language": "ru-RU,ru;q=0.9"}, extractHeaders(c))
+}
+
+func TestMakeFeed_DropsUnsafeURLs(t *testing.T) {
+	task := models.Task{URL: "https://example.com/"}
+	result := models.TaskResult{
+		Title: "t",
+		Icon:  "javascript:alert(2)",
+		Items: []models.FeedItem{{
+			Title:      "post",
+			Link:       "javascript:alert(1)",
+			AuthorName: "a",
+			AuthorLink: "javascript:alert(3)",
+			Enclosure:  "javascript:alert(4)",
+			Content:    "<p>c</p>",
+			Created:    time.Date(2025, 5, 7, 0, 0, 0, 0, time.UTC),
+		}},
+	}
+	atom, err := makeFeed(task, result)
+	require.NoError(t, err)
+	assert.NotContains(t, strings.ToLower(atom), "javascript:")
+	assert.NotContains(t, atom, "<icon>")
+}
+
+func TestMakeFeed_KeepsSafeURLs(t *testing.T) {
+	task := models.Task{URL: "https://example.com/"}
+	result := models.TaskResult{
+		Title: "t",
+		Icon:  "https://example.com/favicon.ico",
+		Items: []models.FeedItem{{
+			Title:      "post",
+			Link:       "https://example.com/p/1",
+			AuthorName: "a",
+			AuthorLink: "https://example.com/u/a",
+			Created:    time.Date(2025, 5, 7, 0, 0, 0, 0, time.UTC),
+		}},
+	}
+	atom, err := makeFeed(task, result)
+	require.NoError(t, err)
+	assert.Contains(t, atom, `href="https://example.com/p/1"`)
+	assert.Contains(t, atom, "<uri>https://example.com/u/a</uri>")
+	assert.Contains(t, atom, "<icon>https://example.com/favicon.ico</icon>")
+}
+
+func TestMakeFeed_EscapesDescriptionKeepsEnclosureImg(t *testing.T) {
+	task := models.Task{URL: "https://example.com/"}
+	result := models.TaskResult{
+		Title: "t",
+		Items: []models.FeedItem{{
+			Title:       "post",
+			Link:        "https://example.com/p/1",
+			Description: "<b>x</b>",
+			Enclosure:   "/img/a.png",
+			Created:     time.Date(2025, 5, 7, 0, 0, 0, 0, time.UTC),
+		}},
+	}
+	atom, err := makeFeed(task, result)
+	require.NoError(t, err)
+
+	var parsed struct {
+		Entries []struct {
+			Summary string `xml:"summary"`
+		} `xml:"entry"`
+	}
+	require.NoError(t, xml.Unmarshal([]byte(atom), &parsed))
+	require.Len(t, parsed.Entries, 1)
+	// summary is html: after xml decoding the reader sees a real img tag and escaped description
+	assert.Equal(t, `<img src="https://example.com/img/a.png" alt="" />&lt;b&gt;x&lt;/b&gt;`, parsed.Entries[0].Summary)
+}
+
+func TestSafeHTTPURL(t *testing.T) {
+	assert.Equal(t, "https://example.com/a", safeHTTPURL("https://example.com/a"))
+	assert.Equal(t, "HTTP://example.com", safeHTTPURL("HTTP://example.com"))
+	assert.Equal(t, "", safeHTTPURL("javascript:alert(1)"))
+	assert.Equal(t, "", safeHTTPURL("data:text/html,x"))
+	assert.Equal(t, "", safeHTTPURL("/relative"))
+	assert.Equal(t, "", safeHTTPURL(""))
 }

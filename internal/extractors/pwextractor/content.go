@@ -1,8 +1,10 @@
 package pwextractor
 
 import (
-	"golang.org/x/net/html"
+	"net/url"
 	"strings"
+
+	"golang.org/x/net/html"
 )
 
 var allowedMarkupTags = map[string]bool{
@@ -37,11 +39,11 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 
 	addImage := func(src string) {
 		src = absURL(src, baseURL)
-		if src == "" {
+		if !isHTTPURL(src) {
 			return
 		}
 		content.WriteString(`<img src="`)
-		content.WriteString(src)
+		content.WriteString(html.EscapeString(src))
 		content.WriteString(`"/>`)
 	}
 
@@ -70,7 +72,7 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 			}
 		case html.TextNode:
 			if strings.TrimSpace(node.Data) != "" {
-				paragraph.WriteString(node.Data)
+				paragraph.WriteString(html.EscapeString(node.Data))
 				paragraph.WriteString(" ")
 			}
 		}
@@ -83,3 +85,12 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 	return content.String()
 }
 
+// isHTTPURL reports whether raw is an absolute http(s) URL with a host.
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}

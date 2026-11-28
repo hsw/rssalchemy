@@ -233,15 +233,15 @@
 - Modify: `internal/api/http/handler.go`
 - Modify: `internal/api/http/handler_test.go`
 
-- [ ] Тест (падает): `extractContent` на `<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>` даёт экранированный текст без тега `<script>`
-- [ ] Тест (падает):
+- [x] Тест (падает): `extractContent` на `<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>` даёт экранированный текст без тега `<script>`
+- [x] Тест (падает):
   - `<img src='x:"onerror="alert(1)'>` и `javascript:` в src — img отброшен;
   - `http(s)` src — img остаётся, атрибут экранирован
-- [ ] Тест (падает): `makeFeed` с `Link=javascript:alert(1)` и `Icon=javascript:…`, в фиде нет `javascript:`
-- [ ] Тест (падает): `makeFeed` с Description `<b>x</b>` и enclosure. Description экранирован, а `<img src=…>` от enclosure остаётся рабочим тегом
-- [ ] Реализовать экранирование в `content.go`
-- [ ] Реализовать `safeHTTPURL()` и применить к Link, Author.Uri, enclosure, Icon; экранировать Description до склейки с enclosure
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): `makeFeed` с `Link=javascript:alert(1)` и `Icon=javascript:…`, в фиде нет `javascript:`
+- [x] Тест (падает): `makeFeed` с Description `<b>x</b>` и enclosure. Description экранирован, а `<img src=…>` от enclosure остаётся рабочим тегом
+- [x] Реализовать экранирование в `content.go`
+- [x] Реализовать `safeHTTPURL()` и применить к Link, Author.Uri, enclosure, Icon; экранировать Description до склейки с enclosure
+- [x] run tests - must pass before next task
 
 ### Task 6: S2/S3/D6 — denylist по CIDR, без своего DNS-кэша, без паники
 
