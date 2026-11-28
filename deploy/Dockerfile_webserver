@@ -6,7 +6,7 @@ RUN npm install
 COPY frontend/wizard-vue ./
 RUN npm run build
 
-FROM golang:1.23
+FROM golang:1.27
 
 WORKDIR /app
 

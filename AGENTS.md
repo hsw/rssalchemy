@@ -12,7 +12,6 @@
 - `go mod download` installs Go deps.
 - `go test ./...` runs Go unit tests (see `*_test.go`).
 - `make proto` regenerates Go and TS protobufs after editing `proto/specs.proto`.
-- `make update_adblock` refreshes blocklists (requires network).
 - `cd frontend/wizard-vue && npm install` installs UI deps.
 - `cd frontend/wizard-vue && npm run dev` starts the Vite dev server.
 - `cd deploy && docker-compose up -d` runs the full stack locally.

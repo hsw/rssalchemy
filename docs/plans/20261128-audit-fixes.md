@@ -175,16 +175,17 @@
 - Delete: `internal/extractors/pwextractor/adblock.go`, `internal/extractors/pwextractor/blocklists/`
 - Modify: `Makefile`, `AGENTS.md`, `.gitignore`
 
-- [ ] Makefile: цель `dist-stub` создаёт `frontend/wizard-vue/dist/index.html`, если каталога нет. Убедиться, что `frontend/wizard-vue/dist` есть в `.gitignore`
-- [ ] Зафиксировать базовую линию: `make dist-stub && govulncheck ./... > /tmp/vuln-before.txt`
-- [ ] Удалить `adblock.go`, `blocklists/`, цель `update_adblock` в Makefile, упоминание в AGENTS.md; `go mod tidy` убирает urlfilter
-- [ ] `go get -u ./... && go mod tidy`; в `go.mod` поставить `go 1.26`, убрать `toolchain go1.24.0`
+- [x] Makefile: цель `dist-stub` создаёт `frontend/wizard-vue/dist/index.html`, если каталога нет. Убедиться, что `frontend/wizard-vue/dist` есть в `.gitignore` (уже игнорируется через `frontend/wizard-vue/.gitignore`, корневой `.gitignore` не менялся)
+- [x] Зафиксировать базовую линию: `make dist-stub && govulncheck ./... > /tmp/vuln-before.txt` (26 уязвимостей на путях вызова в 5 модулях при тулчейне 1.27.4)
+- [x] Удалить `adblock.go`, `blocklists/`, цель `update_adblock` в Makefile, упоминание в AGENTS.md; `go mod tidy` убирает urlfilter
+- [x] `go get -u ./... && go mod tidy`; в `go.mod` поставить `go 1.26`, убрать `toolchain go1.24.0`
+  - ⚠️ tidy выставляет `go 1.26.10`: этого требует `github.com/hashicorp/consul/api@v1.35.1` (транзитивно через mennanov/limiters). Оставлено как есть, 1.27 не требуется
   - если какая-то зависимость всё равно требует 1.27, оставить версию, которую выставил tidy, и отметить ⚠️
   - pseudo-версии x/exp и x/tools допустимы
-- [ ] Dockerfile: builder `golang:1.27`
-- [ ] Существующие тесты проходят: `go test ./...`. `TestGetIPs` ходит в сеть, это допустимо, пока его не трогает Task 6
-- [ ] `govulncheck ./...`: на путях вызова находок нет
-- [ ] run tests - must pass before next task
+- [x] Dockerfile: builder `golang:1.27`
+- [x] Существующие тесты проходят: `go test ./...`. `TestGetIPs` ходит в сеть, это допустимо, пока его не трогает Task 6
+- [x] `govulncheck ./...`: на путях вызова находок нет
+- [x] run tests - must pass before next task
 
 ### Task 2: Обновить фронтенд-зависимости
 
