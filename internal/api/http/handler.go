@@ -82,6 +82,9 @@ func (h *Handler) handleRender(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(400, fmt.Errorf("decode specs: %w", err))
 	}
+	if err := validateTaskURL(specs.Url); err != nil {
+		return echo.NewHTTPError(400, err.Error())
+	}
 
 	extractFrom, ok := map[pb.ExtractFrom]models.ExtractFrom{
 		pb.ExtractFrom_InnerText: models.ExtractFrom_InnerText,
@@ -161,8 +164,8 @@ func (h *Handler) handleRender(c echo.Context) error {
 
 func (h *Handler) handlePageScreenshot(c echo.Context) error {
 	pageUrl := c.QueryParam("url")
-	if _, err := url.Parse(pageUrl); err != nil {
-		return echo.NewHTTPError(400, "url is invalid or missing")
+	if err := validateTaskURL(pageUrl); err != nil {
+		return echo.NewHTTPError(400, err.Error())
 	}
 
 	task := models.Task{
@@ -340,6 +343,22 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 		return "", fmt.Errorf("feed to xml: %w", err)
 	}
 	return atom, nil
+}
+
+// validateTaskURL checks that a URL submitted for extraction or screenshot
+// is an absolute http(s) URL with a non-empty host.
+func validateTaskURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("url is invalid or missing")
+	}
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return fmt.Errorf("url scheme must be http or https")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("url host is missing")
+	}
+	return nil
 }
 
 // safeHTTPURL returns raw if it is an absolute http(s) URL with a host, otherwise "".

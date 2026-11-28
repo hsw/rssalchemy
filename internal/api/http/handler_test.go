@@ -5,10 +5,12 @@ import (
 	"compress/flate"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -218,4 +220,98 @@ func TestCheckRateLimitPerIPv6Prefix(t *testing.T) {
 	assert.True(t, call("[2001:db8::1]:1234"))
 	assert.False(t, call("[2001:db8::2]:1234"), "same /64 shares the limiter")
 	assert.True(t, call("[2001:db8:0:1::1]:1234"), "other /64 has its own limiter")
+}
+
+type recordingWorkQueue struct {
+	calls int
+	task  []byte
+	reply []byte
+}
+
+func (q *recordingWorkQueue) Enqueue(_ context.Context, _ string, task []byte) ([]byte, error) {
+	q.calls++
+	q.task = task
+	return q.reply, nil
+}
+
+func TestValidateTaskURL(t *testing.T) {
+	tbl := []struct {
+		url string
+		ok  bool
+	}{
+		{"https://example.com", true},
+		{"http://example.com/path?q=1", true},
+		{"HTTPS://Example.com", true},
+		{"file:///etc/passwd", false},
+		{"gopher://example.com:70/1", false},
+		{"javascript:alert(1)", false},
+		{"https://", false},
+		{"https:///path", false},
+		{"http://:8080/", false},
+		{"example.com", false},
+		{"", false},
+		{"http://[::1", false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.url, func(t *testing.T) {
+			err := validateTaskURL(tt.url)
+			if tt.ok {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestHandlePageScreenshot_RejectsBadURL(t *testing.T) {
+	for _, u := range []string{"file:///etc/passwd", "gopher://example.com:70/1", "https://", "https:///etc/passwd", ""} {
+		t.Run(u, func(t *testing.T) {
+			wq := &recordingWorkQueue{}
+			h := New(wq, fakeCache{}, 1, 1, false)
+			e := echo.New()
+			h.SetupRoutes(e.Group("/api/v1"))
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/screenshot?url="+url.QueryEscape(u), nil)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Equal(t, 0, wq.calls)
+		})
+	}
+}
+
+func TestHandlePageScreenshot_AcceptsHTTPS(t *testing.T) {
+	reply, err := json.Marshal(models.ScreenshotTaskResult{Image: []byte("png")})
+	require.NoError(t, err)
+	wq := &recordingWorkQueue{reply: reply}
+	h := New(wq, fakeCache{}, 1, 1, false)
+	e := echo.New()
+	h.SetupRoutes(e.Group("/api/v1"))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/screenshot?url="+url.QueryEscape("https://example.com"), nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "png", rec.Body.String())
+	require.Equal(t, 1, wq.calls)
+	var task models.Task
+	require.NoError(t, json.Unmarshal(wq.task, &task))
+	assert.Equal(t, models.TaskType(models.TaskTypePageScreenshot), task.TaskType)
+	assert.Equal(t, "https://example.com", task.URL)
+}
+
+func TestHandleRender_RejectsNonHTTPURL(t *testing.T) {
+	specs := `{"url":"file:///etc/passwd","selector_post":"div","selector_title":"a","selector_link":"a","selector_created":"time","selector_enclosure":"img","cache_lifetime":"1m"}`
+	param := encodeSpecsParam(t, "0", []byte(specs))
+	_, err := newTestHandler().decodeSpecs(param)
+	require.NoError(t, err, "go-playground url validator accepts file://, handler must reject it")
+
+	wq := &recordingWorkQueue{}
+	h := New(wq, fakeCache{}, 1, 1, false)
+	e := echo.New()
+	h.SetupRoutes(e.Group("/api/v1"))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/render/"+param, nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, 0, wq.calls)
 }

@@ -325,10 +325,10 @@
 - Modify: `internal/api/http/handler.go`
 - Modify: `internal/api/http/handler_test.go`
 
-- [ ] Тест (падает): `/api/v1/screenshot?url=file:///etc/passwd`, `gopher://…` и URL без хоста дают 400
-- [ ] Тест: `https://example.com` проходит валидацию и доходит до fake `WorkQueue`
-- [ ] Вынести общую валидацию URL для render и screenshot в одну функцию
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): `/api/v1/screenshot?url=file:///etc/passwd`, `gopher://…` и URL без хоста дают 400
+- [x] Тест: `https://example.com` проходит валидацию и доходит до fake `WorkQueue`
+- [x] Вынести общую валидацию URL для render и screenshot в одну функцию
+- [x] run tests - must pass before next task
 
 ### Task 11: W1/W2 — тип задачи и ключ кэша
 
