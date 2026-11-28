@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/xml"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -171,4 +172,50 @@ func TestSafeHTTPURL(t *testing.T) {
 	assert.Equal(t, "", safeHTTPURL("data:text/html,x"))
 	assert.Equal(t, "", safeHTTPURL("/relative"))
 	assert.Equal(t, "", safeHTTPURL(""))
+}
+
+func TestRateLimitKey(t *testing.T) {
+	tests := []struct {
+		name string
+		ip   string
+		want string
+	}{
+		{"ipv4", "192.0.2.10", "192.0.2.10"},
+		{"ipv4-mapped ipv6", "::ffff:192.0.2.10", "192.0.2.10"},
+		{"ipv6 /64", "2001:db8::1", "2001:db8::/64"},
+		{"unparseable", "not-an-ip", "not-an-ip"},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, rateLimitKey(tt.ip))
+		})
+	}
+	assert.Equal(t, rateLimitKey("2001:db8::1"), rateLimitKey("2001:db8::2"))
+	assert.NotEqual(t, rateLimitKey("2001:db8:0:1::1"), rateLimitKey("2001:db8:0:2::1"))
+}
+
+func TestCheckRateLimitBoundedStorage(t *testing.T) {
+	h := newTestHandler()
+	e := echo.New()
+	for i := 0; i < 20000; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:1234", (i>>16)&0xff, (i>>8)&0xff, i&0xff)
+		c := e.NewContext(req, httptest.NewRecorder())
+		h.checkRateLimit(c)
+	}
+	assert.LessOrEqual(t, h.limits.Len(), rateLimitCapacity)
+}
+
+func TestCheckRateLimitPerIPv6Prefix(t *testing.T) {
+	h := newTestHandler() // rate 1, burst 1
+	e := echo.New()
+	call := func(remote string) bool {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = remote
+		return h.checkRateLimit(e.NewContext(req, httptest.NewRecorder()))
+	}
+	assert.True(t, call("[2001:db8::1]:1234"))
+	assert.False(t, call("[2001:db8::2]:1234"), "same /64 shares the limiter")
+	assert.True(t, call("[2001:db8:0:1::1]:1234"), "other /64 has its own limiter")
 }

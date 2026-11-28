@@ -99,26 +99,35 @@ func addCacheControlHeader(ttl time.Duration) echo.MiddlewareFunc {
 }
 
 func setIPExtractor(e *echo.Echo, cfg config.Config) {
-	if len(cfg.RealIpHeader) > 0 {
-		// Real ip header
-		e.IPExtractor = func(req *http.Request) string {
-			if len(req.Header.Get(cfg.RealIpHeader)) > 0 {
-				return req.Header.Get(cfg.RealIpHeader)
-			}
-			// fallback
-			ra, _, _ := net.SplitHostPort(req.RemoteAddr)
-			return ra
+	e.IPExtractor = newIPExtractor(cfg)
+}
+
+// newIPExtractor trusts REAL_IP_HEADER or X-Forwarded-For only from trusted proxies:
+// loopback, link-local, private networks (echo defaults), IpRanges and TRUSTED_IP_RANGES.
+func newIPExtractor(cfg config.Config) echo.IPExtractor {
+	var trustOptions []echo.TrustOption
+	for _, ipRange := range slices.Concat(IpRanges, cfg.TrustedIpRanges) {
+		_, network, err := net.ParseCIDR(ipRange)
+		if err != nil {
+			log.Panicf("Invalid ip range: %s", ipRange)
 		}
-	} else {
-		// X-Forwarded-For with trusted ip ranges
-		var trustOptions []echo.TrustOption
-		for _, ipRange := range slices.Concat(IpRanges, cfg.TrustedIpRanges) {
-			_, network, err := net.ParseCIDR(ipRange)
-			if err != nil {
-				log.Panicf("Invalid ip range: %s", ipRange)
-			}
-			trustOptions = append(trustOptions, echo.TrustIPRange(network))
+		trustOptions = append(trustOptions, echo.TrustIPRange(network))
+	}
+	if len(cfg.RealIpHeader) == 0 {
+		return echo.ExtractIPFromXFFHeader(trustOptions...)
+	}
+	realIP := echo.ExtractIPFromRealIPHeader(trustOptions...)
+	header := http.CanonicalHeaderKey(cfg.RealIpHeader)
+	if header == echo.HeaderXRealIP {
+		return realIP
+	}
+	// arbitrary header name: pass its value to echo as X-Real-IP, keeping the same trust checks
+	return func(req *http.Request) string {
+		r := *req
+		r.Header = http.Header{}
+		if v := req.Header.Get(header); v != "" {
+			r.Header.Set(echo.HeaderXRealIP, v)
 		}
-		e.IPExtractor = echo.ExtractIPFromXFFHeader(trustOptions...)
+		return realIP(&r)
 	}
 }

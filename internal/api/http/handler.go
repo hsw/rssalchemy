@@ -14,16 +14,17 @@ import (
 	"github.com/egor3f/rssalchemy/internal/validators"
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/feeds"
+	"github.com/jellydator/ttlcache/v3"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/gommon/log"
 	"golang.org/x/time/rate"
 	"google.golang.org/protobuf/proto"
 	"html"
 	"io"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -33,6 +34,9 @@ const (
 
 	maxSpecsParamLen = 16 * 1024 // encoded specs param, bytes
 	maxSpecsSize     = 64 * 1024 // decompressed specs, bytes
+
+	rateLimitTTL      = 10 * time.Minute
+	rateLimitCapacity = 10000
 )
 
 type Handler struct {
@@ -41,8 +45,7 @@ type Handler struct {
 	cache          adapters.Cache
 	rateLimit      rate.Limit
 	rateLimitBurst int
-	limits         map[string]*rate.Limiter
-	limitsMu       sync.RWMutex
+	limits         *ttlcache.Cache[string, *rate.Limiter]
 	debug          bool
 }
 
@@ -55,8 +58,11 @@ func New(wq adapters.WorkQueue, cache adapters.Cache, rateLimit rate.Limit, rate
 		cache:          cache,
 		rateLimit:      rateLimit,
 		rateLimitBurst: rateLimitBurst,
-		limits:         make(map[string]*rate.Limiter),
-		debug:          debug,
+		limits: ttlcache.New[string, *rate.Limiter](
+			ttlcache.WithTTL[string, *rate.Limiter](rateLimitTTL),
+			ttlcache.WithCapacity[string, *rate.Limiter](rateLimitCapacity),
+		),
+		debug: debug,
 	}
 	h.validate = validator.New(validator.WithRequiredStructEnabled())
 	if err := h.validate.RegisterValidation("selector", validators.ValidateSelector); err != nil {
@@ -190,20 +196,31 @@ func (h *Handler) handlePageScreenshot(c echo.Context) error {
 }
 
 func (h *Handler) checkRateLimit(c echo.Context) bool {
-	h.limitsMu.RLock()
-	limiter, ok := h.limits[c.RealIP()]
-	h.limitsMu.RUnlock()
-	if !ok {
-		h.limitsMu.Lock()
-		limiter, ok = h.limits[c.RealIP()]
-		if !ok {
-			limiter = rate.NewLimiter(h.rateLimit, h.rateLimitBurst)
-			h.limits[c.RealIP()] = limiter
-		}
-		h.limitsMu.Unlock()
-	}
-	log.Debugf("Rate limiter for ip=%s tokens=%f", c.RealIP(), limiter.Tokens())
+	key := rateLimitKey(c.RealIP())
+	item, _ := h.limits.GetOrSetFunc(key, func() *rate.Limiter {
+		return rate.NewLimiter(h.rateLimit, h.rateLimitBurst)
+	})
+	limiter := item.Value()
+	log.Debugf("Rate limiter for key=%s tokens=%f", key, limiter.Tokens())
 	return limiter.Allow()
+}
+
+// rateLimitKey returns the IPv4 address itself or the /64 prefix for IPv6.
+// Unparseable input is returned as is.
+func rateLimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return prefix.String()
 }
 
 func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {

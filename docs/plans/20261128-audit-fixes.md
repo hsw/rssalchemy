@@ -306,18 +306,18 @@
 - Modify: `cmd/webserver/webserver.go`
 - Create: `cmd/webserver/webserver_test.go`
 
-- [ ] Тест (падает): `rateLimitKey`:
+- [x] Тест (падает): `rateLimitKey`:
   - `2001:db8::1` и `2001:db8::2` дают один ключ (/64);
   - для IPv4 ключом служит сам адрес;
   - непарсящаяся строка возвращается как есть
-- [ ] Тест (падает): после 20000 уникальных IP хранилище лимитеров не превышает capacity
-- [ ] Тест (падает) для IP-экстрактора с `REAL_IP_HEADER=X-Real-IP`:
+- [x] Тест (падает): после 20000 уникальных IP хранилище лимитеров не превышает capacity
+- [x] Тест (падает) для IP-экстрактора с `REAL_IP_HEADER=X-Real-IP`:
   - от `RemoteAddr` 203.0.113.5 заголовок игнорируется;
   - от 172.18.0.1 (шлюз docker) заголовок принимается;
   - мусор в заголовке не принимается
-- [ ] Заменить map+mutex на `ttlcache`, реализовать `rateLimitKey`
-- [ ] `setIPExtractor`: `echo.ExtractIPFromRealIPHeader(trustOptions...)`, для произвольного имени заголовка — эквивалент с тем же набором доверенных диапазонов
-- [ ] run tests - must pass before next task
+- [x] Заменить map+mutex на `ttlcache`, реализовать `rateLimitKey`
+- [x] `setIPExtractor`: `echo.ExtractIPFromRealIPHeader(trustOptions...)`, для произвольного имени заголовка — эквивалент с тем же набором доверенных диапазонов
+- [x] run tests - must pass before next task
 
 ### Task 10: D7 — валидация URL скриншота
 
