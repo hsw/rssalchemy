@@ -22,19 +22,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fakeWorkQueue struct{}
-
-func (fakeWorkQueue) Enqueue(_ context.Context, _ string, _ []byte) ([]byte, error) {
-	return nil, nil
+// stubQueue records enqueued tasks and returns reply, err.
+type stubQueue struct {
+	calls int
+	task  []byte
+	reply []byte
+	err   error
 }
 
-type fakeCache struct{}
+func (q *stubQueue) Enqueue(_ context.Context, _ string, task []byte) ([]byte, error) {
+	q.calls++
+	q.task = task
+	return q.reply, q.err
+}
 
-func (fakeCache) Get(_ string) ([]byte, time.Time, error) { return nil, time.Time{}, nil }
-func (fakeCache) Set(_ string, _ []byte) error            { return nil }
+// stubCache returns value, ts, err for every key and ignores Set.
+type stubCache struct {
+	value []byte
+	ts    time.Time
+	err   error
+}
+
+func (c stubCache) Get(_ string) ([]byte, time.Time, error) { return c.value, c.ts, c.err }
+func (c stubCache) Set(_ string, _ []byte) error            { return nil }
 
 func newTestHandler() *Handler {
-	return New(fakeWorkQueue{}, fakeCache{}, 1, 1, false)
+	return New(&stubQueue{}, stubCache{}, 1, 1, false)
 }
 
 func encodeSpecsParam(t *testing.T, version string, data []byte) string {
@@ -88,16 +101,54 @@ func TestDecodeSpecs_Reference(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://youtube.com/feed/subscriptions", specs.GetUrl())
 	assert.Equal(t, "div.ytd-rich-item-renderer", specs.GetSelectorPost())
+	assert.Equal(t, "#video-title", specs.GetSelectorTitle())
+	assert.Equal(t, "a#video-title-link", specs.GetSelectorLink())
+	assert.Equal(t, "", specs.GetSelectorDescription())
+	assert.Equal(t, "div.ytd-channel-name a", specs.GetSelectorAuthor())
+	assert.Equal(t, "#metadata-line span.ytd-video-meta-block:nth-of-type(2)", specs.GetSelectorCreated())
+	assert.Equal(t, pb.ExtractFrom_InnerText, specs.GetCreatedExtractFrom())
+	assert.Equal(t, "", specs.GetCreatedAttributeName())
+	assert.Equal(t, "", specs.GetSelectorContent())
+	assert.Equal(t, "img.yt-core-image--loaded", specs.GetSelectorEnclosure())
 	assert.Equal(t, "1m", specs.GetCacheLifetime())
 }
 
-func TestExtractHeadersDropsCookie(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Cookie", "session=secret")
-	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9")
-	c := echo.New().NewContext(req, httptest.NewRecorder())
+// validSpecsJSON returns v0 specs JSON padded with whitespace to exactly size bytes.
+func validSpecsJSON(t *testing.T, size int) []byte {
+	t.Helper()
+	specs := []byte(`{"url":"https://example.com","selector_post":"div","selector_title":"a","selector_link":"a","selector_created":"time","selector_enclosure":"img","cache_lifetime":"1m"}`)
+	require.LessOrEqual(t, len(specs), size)
+	return append(specs, bytes.Repeat([]byte(" "), size-len(specs))...)
+}
 
-	assert.Equal(t, map[string]string{"Accept-Language": "ru-RU,ru;q=0.9"}, extractHeaders(c))
+func TestDecodeSpecs_SizeBoundaries(t *testing.T) {
+	h := newTestHandler()
+
+	_, err := h.decodeSpecs(encodeSpecsParam(t, "0", validSpecsJSON(t, maxSpecsSize)))
+	require.NoError(t, err, "exactly maxSpecsSize decompressed bytes is allowed")
+
+	_, err = h.decodeSpecs(encodeSpecsParam(t, "0", validSpecsJSON(t, maxSpecsSize+1)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too large")
+
+	// param length: exactly at the limit passes the length check (and fails later), one more byte does not
+	_, err = h.decodeSpecs("1:" + strings.Repeat("A", maxSpecsParamLen-2))
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "too long")
+
+	_, err = h.decodeSpecs("1:" + strings.Repeat("A", maxSpecsParamLen-1))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too long")
+}
+
+func TestDecodeSpecs_RejectsUnsupportedSelectors(t *testing.T) {
+	for _, sel := range []string{"a:has(> span)", ":scope > a"} {
+		t.Run(sel, func(t *testing.T) {
+			specs := fmt.Sprintf(`{"url":"https://example.com","selector_post":"div","selector_title":"a","selector_link":"a","selector_author":%q,"selector_created":"time","selector_enclosure":"img","cache_lifetime":"1m"}`, sel)
+			_, err := newTestHandler().decodeSpecs(encodeSpecsParam(t, "0", []byte(specs)))
+			assert.Error(t, err)
+		})
+	}
 }
 
 func TestMakeFeed_DropsUnsafeURLs(t *testing.T) {
@@ -167,6 +218,33 @@ func TestMakeFeed_EscapesDescriptionKeepsEnclosureImg(t *testing.T) {
 	assert.Equal(t, `<img src="https://example.com/img/a.png" alt="" />&lt;b&gt;x&lt;/b&gt;`, parsed.Entries[0].Summary)
 }
 
+func TestMakeFeed_AuthorLinkAlignedWithItem(t *testing.T) {
+	task := models.Task{URL: "https://example.com/"}
+	created := time.Date(2025, 5, 7, 0, 0, 0, 0, time.UTC)
+	result := models.TaskResult{
+		Title: "t",
+		Items: []models.FeedItem{
+			// unparseable link: the item is skipped, its author link must not shift to the next entry
+			{Title: "bad", Link: "http://[::1", AuthorName: "a0", AuthorLink: "https://example.com/u/a0", Created: created},
+			{Title: "good", Link: "https://example.com/p/1", AuthorName: "a1", AuthorLink: "https://example.com/u/a1", Created: created},
+		},
+	}
+	atom, err := makeFeed(task, result)
+	require.NoError(t, err)
+	var parsed struct {
+		Entries []struct {
+			Title  string `xml:"title"`
+			Author struct {
+				Uri string `xml:"uri"`
+			} `xml:"author"`
+		} `xml:"entry"`
+	}
+	require.NoError(t, xml.Unmarshal([]byte(atom), &parsed))
+	require.Len(t, parsed.Entries, 1)
+	assert.Equal(t, "good", parsed.Entries[0].Title)
+	assert.Equal(t, "https://example.com/u/a1", parsed.Entries[0].Author.Uri)
+}
+
 func TestSafeHTTPURL(t *testing.T) {
 	assert.Equal(t, "https://example.com/a", safeHTTPURL("https://example.com/a"))
 	assert.Equal(t, "HTTP://example.com", safeHTTPURL("HTTP://example.com"))
@@ -174,6 +252,7 @@ func TestSafeHTTPURL(t *testing.T) {
 	assert.Equal(t, "", safeHTTPURL("data:text/html,x"))
 	assert.Equal(t, "", safeHTTPURL("/relative"))
 	assert.Equal(t, "", safeHTTPURL(""))
+	assert.Equal(t, "", safeHTTPURL("http://:80/"))
 }
 
 func TestRateLimitKey(t *testing.T) {
@@ -197,7 +276,7 @@ func TestRateLimitKey(t *testing.T) {
 	assert.NotEqual(t, rateLimitKey("2001:db8:0:1::1"), rateLimitKey("2001:db8:0:2::1"))
 }
 
-func TestCheckRateLimitBoundedStorage(t *testing.T) {
+func TestCheckRateLimit_BoundedStorage(t *testing.T) {
 	h := newTestHandler()
 	e := echo.New()
 	for i := 0; i < 20000; i++ {
@@ -209,7 +288,7 @@ func TestCheckRateLimitBoundedStorage(t *testing.T) {
 	assert.LessOrEqual(t, h.limits.Len(), rateLimitCapacity)
 }
 
-func TestCheckRateLimitPerIPv6Prefix(t *testing.T) {
+func TestCheckRateLimit_PerIPv6Prefix(t *testing.T) {
 	h := newTestHandler() // rate 1, burst 1
 	e := echo.New()
 	call := func(remote string) bool {
@@ -222,53 +301,11 @@ func TestCheckRateLimitPerIPv6Prefix(t *testing.T) {
 	assert.True(t, call("[2001:db8:0:1::1]:1234"), "other /64 has its own limiter")
 }
 
-type recordingWorkQueue struct {
-	calls int
-	task  []byte
-	reply []byte
-}
-
-func (q *recordingWorkQueue) Enqueue(_ context.Context, _ string, task []byte) ([]byte, error) {
-	q.calls++
-	q.task = task
-	return q.reply, nil
-}
-
-func TestValidateTaskURL(t *testing.T) {
-	tbl := []struct {
-		url string
-		ok  bool
-	}{
-		{"https://example.com", true},
-		{"http://example.com/path?q=1", true},
-		{"HTTPS://Example.com", true},
-		{"file:///etc/passwd", false},
-		{"gopher://example.com:70/1", false},
-		{"javascript:alert(1)", false},
-		{"https://", false},
-		{"https:///path", false},
-		{"http://:8080/", false},
-		{"example.com", false},
-		{"", false},
-		{"http://[::1", false},
-	}
-	for _, tt := range tbl {
-		t.Run(tt.url, func(t *testing.T) {
-			err := validateTaskURL(tt.url)
-			if tt.ok {
-				assert.NoError(t, err)
-			} else {
-				assert.Error(t, err)
-			}
-		})
-	}
-}
-
 func TestHandlePageScreenshot_RejectsBadURL(t *testing.T) {
 	for _, u := range []string{"file:///etc/passwd", "gopher://example.com:70/1", "https://", "https:///etc/passwd", ""} {
 		t.Run(u, func(t *testing.T) {
-			wq := &recordingWorkQueue{}
-			h := New(wq, fakeCache{}, 1, 1, false)
+			wq := &stubQueue{}
+			h := New(wq, stubCache{}, 1, 1, false)
 			e := echo.New()
 			h.SetupRoutes(e.Group("/api/v1"))
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/screenshot?url="+url.QueryEscape(u), nil)
@@ -283,8 +320,8 @@ func TestHandlePageScreenshot_RejectsBadURL(t *testing.T) {
 func TestHandlePageScreenshot_AcceptsHTTPS(t *testing.T) {
 	reply, err := json.Marshal(models.ScreenshotTaskResult{Image: []byte("png")})
 	require.NoError(t, err)
-	wq := &recordingWorkQueue{reply: reply}
-	h := New(wq, fakeCache{}, 1, 1, false)
+	wq := &stubQueue{reply: reply}
+	h := New(wq, stubCache{}, 1, 1, false)
 	e := echo.New()
 	h.SetupRoutes(e.Group("/api/v1"))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/screenshot?url="+url.QueryEscape("https://example.com"), nil)
@@ -305,8 +342,8 @@ func TestHandleRender_RejectsNonHTTPURL(t *testing.T) {
 	_, err := newTestHandler().decodeSpecs(param)
 	require.NoError(t, err, "go-playground url validator accepts file://, handler must reject it")
 
-	wq := &recordingWorkQueue{}
-	h := New(wq, fakeCache{}, 1, 1, false)
+	wq := &stubQueue{}
+	h := New(wq, stubCache{}, 1, 1, false)
 	e := echo.New()
 	h.SetupRoutes(e.Group("/api/v1"))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/render/"+param, nil)

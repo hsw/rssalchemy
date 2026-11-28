@@ -1,10 +1,9 @@
 package pwextractor
 
 import (
-	"net/url"
-	"strings"
-
+	"github.com/egor3f/rssalchemy/internal/validators"
 	"golang.org/x/net/html"
+	"strings"
 )
 
 var allowedMarkupTags = map[string]bool{
@@ -39,7 +38,7 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 
 	addImage := func(src string) {
 		src = absURL(src, baseURL)
-		if !isHTTPURL(src) {
+		if !validators.IsHTTPURL(src) {
 			return
 		}
 		content.WriteString(`<img src="`)
@@ -83,14 +82,4 @@ func extractContent(root *html.Node, baseURL *urlParts) string {
 	}
 	finishParagraph()
 	return content.String()
-}
-
-// isHTTPURL reports whether raw is an absolute http(s) URL with a host.
-func isHTTPURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	return scheme == "http" || scheme == "https"
 }

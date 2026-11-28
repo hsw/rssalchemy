@@ -46,9 +46,47 @@ func TestFlareClient_ResponseSizeLimit(t *testing.T) {
 	}
 }
 
-func TestNewFlareClient_DefaultMaxBodySize(t *testing.T) {
-	c, err := newFlareClient("http://flaresolverr:8191/", 1000, 0)
-	require.NoError(t, err)
-	assert.EqualValues(t, defaultMaxPageSize, c.maxBodySize)
-	assert.Equal(t, "http://flaresolverr:8191", c.baseURL)
+func TestFlareClient_ExactSizeBoundary(t *testing.T) {
+	body := `{"status":"ok","solution":{"response":"x"}}`
+	for _, tt := range []struct {
+		name  string
+		limit int64
+		ok    bool
+	}{
+		{"exactly at limit", int64(len(body)), true},
+		{"one byte over limit", int64(len(body)) - 1, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			c, err := newFlareClient(srv.URL, 1000, tt.limit)
+			require.NoError(t, err)
+			_, err = c.do(context.Background(), flareRequest{Cmd: "request.get"})
+			if tt.ok {
+				assert.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "exceeds")
+			}
+		})
+	}
+}
+
+func TestFlareClient_StatusNotOK(t *testing.T) {
+	for _, tt := range []struct{ body, want string }{
+		{`{"status":"error","message":"Challenge not solved"}`, "Challenge not solved"},
+		{`{"status":"warning"}`, "status warning"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(tt.body))
+		}))
+		c, err := newFlareClient(srv.URL, 1000, 1024)
+		require.NoError(t, err)
+		_, err = c.do(context.Background(), flareRequest{Cmd: "request.get"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), tt.want)
+		srv.Close()
+	}
 }

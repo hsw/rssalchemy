@@ -39,6 +39,10 @@ const (
 	rateLimitCapacity = 10000
 )
 
+// errInvalidTaskURL rejects a URL submitted for extraction or screenshot
+// that is not an absolute http(s) URL with a non-empty host.
+var errInvalidTaskURL = errors.New("url must be an absolute http(s) url with a host")
+
 type Handler struct {
 	validate       *validator.Validate
 	workQueue      adapters.WorkQueue
@@ -82,8 +86,8 @@ func (h *Handler) handleRender(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(400, fmt.Errorf("decode specs: %w", err))
 	}
-	if err := validateTaskURL(specs.Url); err != nil {
-		return echo.NewHTTPError(400, err.Error())
+	if !validators.IsHTTPURL(specs.Url) {
+		return echo.NewHTTPError(400, errInvalidTaskURL)
 	}
 
 	extractFrom, ok := map[pb.ExtractFrom]models.ExtractFrom{
@@ -107,7 +111,6 @@ func (h *Handler) handleRender(c echo.Context) error {
 		CreatedAttributeName: specs.CreatedAttributeName,
 		SelectorContent:      specs.SelectorContent,
 		SelectorEnclosure:    specs.SelectorEnclosure,
-		Headers:              extractHeaders(c),
 	}
 
 	cacheLifetime, err := time.ParseDuration(specs.CacheLifetime)
@@ -124,7 +127,8 @@ func (h *Handler) handleRender(c echo.Context) error {
 		cacheLifetime = 0
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(context.Background(), models.TaskTimeout)
+	// client disconnect cancels the wait
+	timeoutCtx, cancel := context.WithTimeout(c.Request().Context(), models.TaskTimeout)
 	defer cancel()
 
 	encodedTask, err := json.Marshal(task)
@@ -143,7 +147,7 @@ func (h *Handler) handleRender(c echo.Context) error {
 		}
 		taskResultBytes, err = h.workQueue.Enqueue(timeoutCtx, task.CacheKey(), encodedTask)
 		if err != nil {
-			return echo.NewHTTPError(500, fmt.Errorf("task enqueue failed: %v", err))
+			return enqueueError(err)
 		}
 	}
 
@@ -164,17 +168,16 @@ func (h *Handler) handleRender(c echo.Context) error {
 
 func (h *Handler) handlePageScreenshot(c echo.Context) error {
 	pageUrl := c.QueryParam("url")
-	if err := validateTaskURL(pageUrl); err != nil {
-		return echo.NewHTTPError(400, err.Error())
+	if !validators.IsHTTPURL(pageUrl) {
+		return echo.NewHTTPError(400, errInvalidTaskURL)
 	}
 
 	task := models.Task{
 		TaskType: models.TaskTypePageScreenshot,
 		URL:      pageUrl,
-		Headers:  extractHeaders(c),
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(context.Background(), models.TaskTimeout)
+	timeoutCtx, cancel := context.WithTimeout(c.Request().Context(), models.TaskTimeout)
 	defer cancel()
 
 	encodedTask, err := json.Marshal(task)
@@ -188,7 +191,7 @@ func (h *Handler) handlePageScreenshot(c echo.Context) error {
 
 	taskResultBytes, err := h.workQueue.Enqueue(timeoutCtx, task.CacheKey(), encodedTask)
 	if err != nil {
-		return echo.NewHTTPError(500, fmt.Errorf("queued cache failed: %v", err))
+		return enqueueError(err)
 	}
 
 	var result models.ScreenshotTaskResult
@@ -196,6 +199,20 @@ func (h *Handler) handlePageScreenshot(c echo.Context) error {
 		return echo.NewHTTPError(500, fmt.Errorf("task result unmarshal failed: %v", err))
 	}
 	return c.Blob(200, "image/png", result.Image)
+}
+
+// enqueueError maps a work queue error to an HTTP error: a failure reported
+// by the worker is 502, no result in time is 504.
+func enqueueError(err error) error {
+	var taskErr *adapters.TaskError
+	switch {
+	case errors.As(err, &taskErr):
+		return echo.NewHTTPError(502, taskErr.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return echo.NewHTTPError(504, "task timed out")
+	default:
+		return echo.NewHTTPError(500, fmt.Errorf("task enqueue failed: %v", err))
+	}
 }
 
 func (h *Handler) checkRateLimit(c echo.Context) bool {
@@ -219,11 +236,7 @@ func rateLimitKey(ip string) string {
 	if addr.Is4() {
 		return addr.String()
 	}
-	prefix, err := addr.WithZone("").Prefix(64)
-	if err != nil {
-		return ip
-	}
-	return prefix.String()
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
 }
 
 func (h *Handler) decodeSpecs(specsParam string) (*pb.Specs, error) {
@@ -333,8 +346,9 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 	}
 	atomFeed := (&feeds.Atom{Feed: &feed}).AtomFeed()
 	atomFeed.Icon = safeHTTPURL(result.Icon)
+	// feeds.Author has no uri, set it on the atom entries; authorLinks[i] belongs to feed.Items[i]
 	for i, entry := range atomFeed.Entries {
-		if entry.Author != nil && i < len(authorLinks) {
+		if entry.Author != nil {
 			entry.Author.Uri = authorLinks[i]
 		}
 	}
@@ -345,42 +359,12 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 	return atom, nil
 }
 
-// validateTaskURL checks that a URL submitted for extraction or screenshot
-// is an absolute http(s) URL with a non-empty host.
-func validateTaskURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("url is invalid or missing")
-	}
-	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
-		return fmt.Errorf("url scheme must be http or https")
-	}
-	if u.Hostname() == "" {
-		return fmt.Errorf("url host is missing")
-	}
-	return nil
-}
-
 // safeHTTPURL returns raw if it is an absolute http(s) URL with a host, otherwise "".
 func safeHTTPURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+	if !validators.IsHTTPURL(raw) {
 		return ""
 	}
 	return raw
-}
-
-func extractHeaders(c echo.Context) map[string]string {
-	headers := make(map[string]string)
-	for _, hName := range []string{"Accept-Language"} {
-		if len(c.Request().Header.Get(hName)) > 0 {
-			headers[hName] = c.Request().Header.Get(hName)
-		}
-	}
-	return headers
 }
 
 // returns the first non-zero time formatted as a string or ""

@@ -3,6 +3,7 @@ package pwextractor
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,7 @@ func TestGetIPs(t *testing.T) {
 		input             string
 		expectedIPStrings []string
 		wantErr           bool
+		needsDNS          bool
 	}{
 		{
 			name:              "valid IPv4",
@@ -50,12 +52,14 @@ func TestGetIPs(t *testing.T) {
 			input:             fmt.Sprintf("https://%s:8080", testDomain),
 			expectedIPStrings: testResult,
 			wantErr:           false,
+			needsDNS:          true,
 		},
 		{
 			name:              "hostname",
 			input:             testDomain,
 			expectedIPStrings: testResult,
 			wantErr:           false,
+			needsDNS:          true,
 		},
 		{
 			name:    "invalid IP address",
@@ -73,14 +77,18 @@ func TestGetIPs(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "unresolvable hostname",
-			input:   "nonexistent.invalid",
-			wantErr: true,
+			name:     "unresolvable hostname",
+			input:    "nonexistent.invalid",
+			wantErr:  true,
+			needsDNS: true,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.needsDNS && os.Getenv("RSSALCHEMY_DNS_TESTS") == "" {
+				t.Skip("real DNS lookup; set RSSALCHEMY_DNS_TESTS=1 to run")
+			}
 			ips, err := getIPs(tc.input)
 
 			if tc.wantErr {
@@ -218,13 +226,19 @@ func Test_isDeniedAddr(t *testing.T) {
 		"64:ff9b::7f00:1", "::ffff:10.0.0.1", "fc00::1", "2002:7f00:1::", "2001::1",
 		"127.0.0.1", "::1", "::", "10.1.2.3", "172.16.0.1", "192.168.1.1",
 		"169.254.169.254", "fe80::1", "224.0.0.1", "ff02::1",
+		// range edges
+		"172.31.255.255", "100.127.255.255", "100.64.0.0", "198.19.255.255", "2002:ffff::1", "febf::1",
 	}
 	for _, s := range denied {
 		t.Run("deny "+s, func(t *testing.T) {
 			assert.True(t, isDeniedAddr(netip.MustParseAddr(s)))
 		})
 	}
-	allowed := []string{"1.1.1.1", "2606:4700::1111", "::ffff:1.1.1.1"}
+	allowed := []string{
+		"1.1.1.1", "2606:4700::1111", "::ffff:1.1.1.1",
+		"100.63.255.255", "100.128.0.0", "172.32.0.1", "172.15.255.255", "198.20.0.1", "198.17.255.255",
+		"2003::1", "2001:1::1", "fe00::1", "fec0::1",
+	}
 	for _, s := range allowed {
 		t.Run("allow "+s, func(t *testing.T) {
 			assert.False(t, isDeniedAddr(netip.MustParseAddr(s)))

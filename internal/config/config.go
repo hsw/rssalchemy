@@ -36,9 +36,9 @@ type Config struct {
 	// IP ranges of reverse proxies for correct real ip detection (cidr format, sep. by comma)
 	TrustedIpRanges []string `env:"TRUSTED_IP_RANGES" env-default:"" validate:"omitempty,dive,cidr"`
 	RealIpHeader    string   `env:"REAL_IP_HEADER" env-default:"" validate:"omitempty"`
-	// Max size of a page returned by FlareSolverr (bytes)
+	// Max size of a page returned by FlareSolverr (bytes); the default must match pwextractor defaultMaxPageSize
 	MaxPageSize int64 `env:"MAX_PAGE_SIZE" env-default:"33554432" validate:"number,gt=0"`
-	// Max number of posts in a feed
+	// Max number of posts in a feed; the default must match pwextractor defaultMaxPosts
 	MaxPosts int `env:"MAX_POSTS" env-default:"200" validate:"number,gt=0"`
 }
 

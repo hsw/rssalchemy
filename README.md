@@ -15,25 +15,48 @@ Notable changes in this fork:
 - Replaced the embedded Playwright browser with FlareSolverr (https://github.com/FlareSolverr/FlareSolverr) for page rendering and screenshots.
 - Updated deployment to include a `flaresolverr` service and related configuration (`FLARESOLVERR_URL`, timeouts, wait).
 - Security fixes after the 2026-11-28 audit ([report](docs/security-audit-2026-11-28.md)):
-  - cookies are disabled: incoming `Cookie` header is not forwarded, cookie storage is a no-op (presets that require cookies do not work);
+  - cookies are disabled: incoming `Cookie` header is not forwarded, cookie storage is removed (presets that require cookies do not work); the NATS KV bucket `cookie_manager_store` with cookies stored by earlier versions is deleted when the webserver or worker starts;
   - adblock is removed (it was dead code);
-  - deploy networks are isolated: `flaresolverr` shares a network only with `worker` and cannot reach `redis`/`nats`; `redis`/`nats` sit in an internal network; containers run as nonroot with `cap_drop: ALL` and read-only rootfs;
-  - new env variables: `MAX_PAGE_SIZE`, `MAX_POSTS`, `NATS_USER`/`NATS_PASSWORD` (must match `NATS_URL`), `REDIS_PASSWORD`; see [deploy/.env.example](deploy/.env.example).
-- Residual risk (SSRF): Chrome inside FlareSolverr still has egress to the host (via docker gateway) and the LAN. Pages, iframes and redirects can hit internal addresses; the Go-side host check covers only the task URL. Filter egress of the `browser` network (iptables `DOCKER-USER` or an egress proxy) if this matters for you.
+  - deploy networks are isolated: `flaresolverr` shares a network only with `worker` and cannot reach `redis`/`nats`; `redis`/`nats` sit in an internal network; `webserver` and `worker` run as nonroot with `cap_drop: ALL` and read-only rootfs (`nats`, `redis` and `flaresolverr` use their images' defaults);
+  - NATS and Redis require passwords; new env variables: `MAX_PAGE_SIZE`, `MAX_POSTS`, `NATS_USER`/`NATS_PASSWORD` (must match `NATS_URL`), `REDIS_PASSWORD`; see [deploy/.env.example](deploy/.env.example);
+  - API limits: the specs part of a feed URL is at most 16 KB (64 KB after decompression); task and screenshot URLs must be absolute `http(s)` URLs with a host, otherwise 400; a feed has at most `MAX_POSTS` posts (default 200), long titles, descriptions and content are truncated;
+  - CSS selectors with `:has()` or `:scope` (except a bare `:scope`, meaning the post element itself) are rejected with 400: the server-side CSS engine cannot match them. The vombat.su preset is affected;
+  - worker errors (blocked host, FlareSolverr error, no posts on page, ...) are returned immediately as 502 instead of a 60 s timeout;
+  - `REAL_IP_HEADER` / `X-Forwarded-For` are trusted only from loopback, link-local and private addresses, Cloudflare ranges and `TRUSTED_IP_RANGES`. A reverse proxy with a public IP must be added to `TRUSTED_IP_RANGES`, otherwise the header is silently ignored. IPv6 clients are rate-limited per /64.
+- Residual risk (SSRF): Chrome inside FlareSolverr still has egress to the host (via docker gateway) and the LAN. Pages, iframes and redirects can hit internal addresses; the Go-side host check covers only the task URL and the final URL, and resolves DNS separately from Chrome (DNS rebinding). Filter egress of the `browser` network (iptables `DOCKER-USER` or an egress proxy) if this matters for you.
+
+### Upgrading an existing deployment
+
+`deploy/.env` is no longer tracked by git, so `git pull` deletes an unmodified copy (or refuses to pull when it has local edits).
+
+```bash
+cd rssalchemy
+cp deploy/.env /tmp/rssalchemy.env       # back up before pulling
+git checkout -- deploy/.env 2>/dev/null  # drop local edits so the pull can proceed
+git pull
+cp /tmp/rssalchemy.env deploy/.env       # restore
+```
+
+Then edit `deploy/.env` (compare with [deploy/.env.example](deploy/.env.example)):
+- add `NATS_USER`, `NATS_PASSWORD` and `REDIS_PASSWORD` (alphanumeric, e.g. `openssl rand -hex 24`);
+- put the NATS credentials into `NATS_URL`: `nats://<NATS_USER>:<NATS_PASSWORD>@nats:4222`;
+- port 8191 (FlareSolverr) is no longer published.
+
+Recreate the containers: `cd deploy && docker compose up -d --build --force-recreate`. On first start the webserver/worker delete the old `cookie_manager_store` KV bucket (log line `deleted legacy cookie store kv bucket cookie_manager_store`).
 
 ---
 
 Here are main features:
 
 - Convert arbitrary website to RSS feed using CSS selectors
-- Dynamic websites are supported using headless chrome (playwright)
-- Cookies[^1] (supports scraping private feeds, eg youtube subscriptions)
+- Dynamic websites are supported using headless chrome (FlareSolverr in this fork, playwright upstream)
+- ~~Cookies[^1] (supports scraping private feeds, eg youtube subscriptions)~~ disabled in this fork
 - Proxy
 - Results caching
-- Adblock (primarily for loading speedup)
+- ~~Adblock (primarily for loading speedup)~~ removed in this fork
 - Screenshots (primarily for debugging)
 - [Presets](presets) for sharing configurations
-- Stateless[^2] (all task parameters are encoded into url, no database needed)
+- Stateless (all task parameters are encoded into url, no database needed)
 - Distruibuted by design (deploy as many workers as you need)
 - Self-hosted; easy to deploy; docker-compose provided
 - Relatively small codebase, written in go + typescript
@@ -43,11 +66,9 @@ Here are main features:
   - Block service workers
   - Prevent WebRTC leak if using proxy
   - Block localhost and private IPs (including proxy server's internal services)
-  - Chrome is sandboxed; container is UNprivileged
+  - Chrome runs inside the FlareSolverr container (its own image defaults); webserver and worker containers are unprivileged
 
-[^1]: Cookies require support from your RSS reader/aggregator. Miniflux works, others are not checked yet.
-[^2]: Nats KV is used to store cookies permanently, it's required for sites that update cookies on every request, like
-youtube
+[^1]: Upstream only: cookies require support from your RSS reader/aggregator, NATS KV stores them permanently.
 
 | feature/program      | RSS Alchemy               | RSS Hub                      | RSS-Bridge              | RSS.app       |
 |----------------------|---------------------------|------------------------------|-------------------------|---------------|
@@ -65,9 +86,9 @@ youtube
 ## Deployment
 
 ```bash
-git clone https://github.com/egor3f/rssalchemy
+git clone https://github.com/hsw/rssalchemy  # this fork; upstream has no .env.example and none of the fixes
 cd rssalchemy/deploy
-cp .env.example .env  # set NATS and Redis passwords
+cp .env.example .env  # set NATS and Redis passwords (alphanumeric), put NATS creds into NATS_URL
 docker compose up -d
 ```
 

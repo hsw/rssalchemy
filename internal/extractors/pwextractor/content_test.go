@@ -58,12 +58,3 @@ func TestExtractContent_Images(t *testing.T) {
 		})
 	}
 }
-
-func TestIsHTTPURL(t *testing.T) {
-	assert.True(t, isHTTPURL("http://example.com/x"))
-	assert.True(t, isHTTPURL("HTTPS://example.com"))
-	assert.False(t, isHTTPURL("javascript:alert(1)"))
-	assert.False(t, isHTTPURL("/relative"))
-	assert.False(t, isHTTPURL("http:///nohost"))
-	assert.False(t, isHTTPURL(""))
-}

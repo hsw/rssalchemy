@@ -43,7 +43,10 @@ services:
   nats:
     image: nats:2.15.3
     command: "-config /nats_config.conf"
-    env_file: .env
+    # only the credentials, not the whole .env
+    environment:
+      - NATS_USER=${NATS_USER:?NATS_USER must be set in .env}
+      - NATS_PASSWORD=${NATS_PASSWORD:?NATS_PASSWORD must be set in .env}
     volumes:
       - ./nats_config.conf:/nats_config.conf:ro
       - natsdata:/data
@@ -53,7 +56,11 @@ services:
 
   redis:
     image: redis:7.4.12
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"]
+    # the password is fed as config on stdin, so it is not in the redis-server command line
+    user: redis
+    command: ["sh", "-c", "printf 'requirepass %s\\n' \"$$REDIS_PASSWORD\" | exec redis-server -"]
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
     networks:
       - back
     restart: unless-stopped

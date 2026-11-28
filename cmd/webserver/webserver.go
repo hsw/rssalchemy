@@ -20,6 +20,9 @@ import (
 	"time"
 )
 
+// contentSecurityPolicy allows only same-origin resources; images may also come from https (ForkMe banner) and data: URIs.
+const contentSecurityPolicy = "default-src 'self'; img-src 'self' https: data:"
+
 func main() {
 	cfg, err := config.Read()
 	if err != nil {
@@ -86,7 +89,7 @@ func newEcho(cfg config.Config, setupAPI func(g *echo.Group)) *echo.Echo {
 		ContentSecurityPolicy: contentSecurityPolicy,
 	}))
 
-	setIPExtractor(e, cfg)
+	e.IPExtractor = newIPExtractor(cfg)
 
 	cacheGroup := e.Group("", addCacheControlHeader(1*time.Hour))
 	cacheGroup.Use(middleware.StaticWithConfig(middleware.StaticConfig{
@@ -98,9 +101,6 @@ func newEcho(cfg config.Config, setupAPI func(g *echo.Group)) *echo.Echo {
 	return e
 }
 
-// contentSecurityPolicy allows only same-origin resources; images may also come from https (ForkMe banner) and data: URIs.
-const contentSecurityPolicy = "default-src 'self'; img-src 'self' https: data:"
-
 func addCacheControlHeader(ttl time.Duration) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -111,10 +111,6 @@ func addCacheControlHeader(ttl time.Duration) echo.MiddlewareFunc {
 			return next(c)
 		}
 	}
-}
-
-func setIPExtractor(e *echo.Echo, cfg config.Config) {
-	e.IPExtractor = newIPExtractor(cfg)
 }
 
 // newIPExtractor trusts REAL_IP_HEADER or X-Forwarded-For only from trusted proxies:
@@ -133,10 +129,7 @@ func newIPExtractor(cfg config.Config) echo.IPExtractor {
 	}
 	realIP := echo.ExtractIPFromRealIPHeader(trustOptions...)
 	header := http.CanonicalHeaderKey(cfg.RealIpHeader)
-	if header == echo.HeaderXRealIP {
-		return realIP
-	}
-	// arbitrary header name: pass its value to echo as X-Real-IP, keeping the same trust checks
+	// pass the configured header value to echo as X-Real-IP, keeping the same trust checks
 	return func(req *http.Request) string {
 		r := *req
 		r.Header = http.Header{}

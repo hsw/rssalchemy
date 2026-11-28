@@ -12,7 +12,7 @@ import (
 )
 
 func TestNewIPExtractorRealIPHeader(t *testing.T) {
-	for _, header := range []string{"X-Real-IP", "X-Client-IP"} {
+	for _, header := range []string{"X-Real-IP", "x-real-ip", "X-Client-IP", "x-client-ip"} {
 		t.Run(header, func(t *testing.T) {
 			extract := newIPExtractor(config.Config{RealIpHeader: header})
 			tests := []struct {

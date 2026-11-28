@@ -23,23 +23,17 @@ type flareProxy struct {
 	Password string `json:"password,omitempty"`
 }
 
-type flareCookie struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
 type flareRequest struct {
-	Cmd               string        `json:"cmd"`
-	Url               string        `json:"url,omitempty"`
-	Cookies           []flareCookie `json:"cookies,omitempty"`
-	MaxTimeout        int           `json:"maxTimeout,omitempty"`
-	Proxy             *flareProxy   `json:"proxy,omitempty"`
-	Session           string        `json:"session,omitempty"`
-	SessionTTL        int           `json:"session_ttl_minutes,omitempty"`
-	ReturnOnlyCookies bool          `json:"returnOnlyCookies,omitempty"`
-	ReturnScreenshot  bool          `json:"returnScreenshot,omitempty"`
-	WaitInSeconds     int           `json:"waitInSeconds,omitempty"`
-	DisableMedia      bool          `json:"disableMedia,omitempty"`
+	Cmd               string      `json:"cmd"`
+	Url               string      `json:"url,omitempty"`
+	MaxTimeout        int         `json:"maxTimeout,omitempty"`
+	Proxy             *flareProxy `json:"proxy,omitempty"`
+	Session           string      `json:"session,omitempty"`
+	SessionTTL        int         `json:"session_ttl_minutes,omitempty"`
+	ReturnOnlyCookies bool        `json:"returnOnlyCookies,omitempty"`
+	ReturnScreenshot  bool        `json:"returnScreenshot,omitempty"`
+	WaitInSeconds     int         `json:"waitInSeconds,omitempty"`
+	DisableMedia      bool        `json:"disableMedia,omitempty"`
 }
 
 type flareCookieResponse struct {
@@ -70,9 +64,6 @@ func newFlareClient(baseURL string, maxTimeoutMs int, maxBodySize int64) (*flare
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 	timeout := time.Duration(maxTimeoutMs+5000) * time.Millisecond
-	if maxBodySize <= 0 {
-		maxBodySize = defaultMaxPageSize
-	}
 	return &flareClient{
 		baseURL: baseURL,
 		httpClient: &http.Client{
@@ -143,12 +134,4 @@ func (c *flareClient) destroySession(ctx context.Context, session string) error 
 	}
 	_, err := c.do(ctx, req)
 	return err
-}
-
-func toFlareCookies(cookies [][2]string) []flareCookie {
-	out := make([]flareCookie, 0, len(cookies))
-	for _, cook := range cookies {
-		out = append(out, flareCookie{Name: cook[0], Value: cook[1]})
-	}
-	return out
 }

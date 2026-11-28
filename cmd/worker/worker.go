@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/egor3f/rssalchemy/internal/adapters/natsadapter"
 	"github.com/egor3f/rssalchemy/internal/config"
-	"github.com/egor3f/rssalchemy/internal/cookiemgr/dummy"
 	"github.com/egor3f/rssalchemy/internal/dateparser"
 	"github.com/egor3f/rssalchemy/internal/extractors/pwextractor"
 	"github.com/egor3f/rssalchemy/internal/limiter/redisleaky"
@@ -53,9 +52,6 @@ func main() {
 		log.Panicf("create nats adapter: %v", err)
 	}
 
-	// cookies are not forwarded anymore, so no KV bucket is needed
-	cookieManager := dummy.New()
-
 	redisClient := redis.NewClient(&redis.Options{
 		Addr:     cfg.RedisUrl,
 		Password: cfg.RedisPassword,
@@ -86,8 +82,7 @@ func main() {
 		DateParser: &dateparser.DateParser{
 			CurrentTimeFunc: time.Now,
 		},
-		CookieManager: cookieManager,
-		Limiter:       perDomainLimiter,
+		Limiter: perDomainLimiter,
 	})
 	if err != nil {
 		log.Panicf("create pw extractor: %v", err)
@@ -98,34 +93,40 @@ func main() {
 		}
 	}()
 
-	err = qc.ConsumeQueue(baseCtx, func(taskPayload []byte) (cacheKey string, resultPayoad []byte, errRet error) {
-		var task models.Task
-		if err := json.Unmarshal(taskPayload, &task); err != nil {
-			errRet = fmt.Errorf("unmarshal task: %w", err)
-			return
-		}
-		var result any
-		switch task.TaskType {
-		case models.TaskTypeExtract:
-			result, err = pwe.Extract(task)
-		case models.TaskTypePageScreenshot:
-			result, err = pwe.Screenshot(task)
-		default:
-			errRet = fmt.Errorf("unknown task type: %q", task.TaskType)
-			return
-		}
-		if err != nil {
-			errRet = fmt.Errorf("task processing: %w", err)
-			return
-		}
-		resultPayoad, err = json.Marshal(result)
-		if err != nil {
-			errRet = fmt.Errorf("marshal result: %w", err)
-			return
-		}
-		return task.CacheKey(), resultPayoad, errRet
+	err = qc.ConsumeQueue(baseCtx, func(taskPayload []byte) (string, []byte, error) {
+		return processTask(pwe, taskPayload)
 	})
 	if err != nil {
 		log.Panicf("consume queue: %v", err)
 	}
+}
+
+type taskProcessor interface {
+	Extract(task models.Task) (*models.TaskResult, error)
+	Screenshot(task models.Task) (*models.ScreenshotTaskResult, error)
+}
+
+// processTask runs a task from the queue and returns its cache key and JSON result.
+func processTask(p taskProcessor, taskPayload []byte) (cacheKey string, resultPayload []byte, err error) {
+	var task models.Task
+	if err := json.Unmarshal(taskPayload, &task); err != nil {
+		return "", nil, fmt.Errorf("unmarshal task: %w", err)
+	}
+	var result any
+	switch task.TaskType {
+	case models.TaskTypeExtract:
+		result, err = p.Extract(task)
+	case models.TaskTypePageScreenshot:
+		result, err = p.Screenshot(task)
+	default:
+		return "", nil, fmt.Errorf("unknown task type: %q", task.TaskType)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("task processing: %w", err)
+	}
+	resultPayload, err = json.Marshal(result)
+	if err != nil {
+		return "", nil, fmt.Errorf("marshal result: %w", err)
+	}
+	return task.CacheKey(), resultPayload, nil
 }

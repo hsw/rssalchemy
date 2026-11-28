@@ -9,8 +9,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/egor3f/rssalchemy/internal/models"
+	"github.com/ericchiang/css"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/html"
 )
 
 type fixedDateParser struct{}
@@ -78,18 +80,48 @@ func TestParse_LimitsPostsAndFields(t *testing.T) {
 	assert.Equal(t, "https://example.com/p/49", res.Items[49].Link)
 }
 
-func TestParse_DefaultMaxPosts(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("<html><body>")
-	for i := range 1000 {
-		fmt.Fprintf(&b, `<div class="post"><span class="title">t%d</span><a href="/p/%d">l</a><span class="date">d</span></div>`, i, i)
-	}
-	b.WriteString("</body></html>")
+func TestParse_ScopeAndUnsupportedSelectors(t *testing.T) {
+	page := `<html><body><div class="post" data-ts="today"><a class="author" href="/u"><span>bob</span></a>` +
+		`<span class="title">t</span><a href="/p/1">l</a></div></body></html>`
+	task := testTask()
+	task.SelectorCreated = ":scope"
+	task.CreatedExtractFrom = models.ExtractFrom_Attribute
+	task.CreatedAttributeName = "data-ts"
+	task.SelectorAuthor = "a:has(> span)"
+	p := htmlParser{task: task, dateParser: fixedDateParser{}, baseURL: parseURL("https://example.com/"), maxPosts: 10}
+	res, err := p.parse(page)
+	require.NoError(t, err, ":scope selects the post itself")
+	require.Len(t, res.Items, 1)
+	assert.Empty(t, res.Items[0].AuthorName, "unsupported selector yields no value instead of a panic")
 
-	p := htmlParser{task: testTask(), dateParser: fixedDateParser{}, baseURL: parseURL("https://example.com/")}
-	res, err := p.parse(b.String())
+	task.SelectorPost = "div:has(span)"
+	p.task = task
+	_, err = p.parse(page)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported selector")
+}
+
+func TestSelectNodes_RejectsEscapedUnsupported(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader("<div><span></span></div>"))
 	require.NoError(t, err)
-	assert.Len(t, res.Items, defaultMaxPosts)
+	for _, sel := range []string{`div:\has(span)`, `div:sc\ope`} {
+		assert.NotPanics(t, func() {
+			_, err := selectNodes(doc, sel)
+			assert.Error(t, err, sel)
+		})
+	}
+}
+
+func TestSafeSelect_RecoversPanic(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader("<div><span></span></div>"))
+	require.NoError(t, err)
+	// the escape hides :has from a textual check, the engine still panics while matching
+	sel, err := css.Parse(`div:\has(span)`)
+	require.NoError(t, err)
+	assert.NotPanics(t, func() {
+		_, err := safeSelect(sel, doc)
+		assert.Error(t, err)
+	})
 }
 
 func TestTruncateText(t *testing.T) {
@@ -101,9 +133,27 @@ func TestTruncateText(t *testing.T) {
 }
 
 func TestTruncateHTML(t *testing.T) {
-	assert.Equal(t, "<p>abc</p>", truncateHTML("<p>abc</p>", 100))
-	assert.Equal(t, "<p>ab", truncateHTML("<p>ab<b>c</b></p>", 7))
-	assert.Equal(t, "<p>abc</p>", truncateHTML(`<p>abc</p><img src="https://x/y.png">`, 20))
+	tests := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{"fits", "<p>abc</p>", 100, "<p>abc</p>"},
+		{"partial tag dropped", "<p>ab</p><b>c</b>", 11, "<p>ab</p>"},
+		{"partial img dropped", `<p>abc</p><img src="https://x/y.png">`, 20, "<p>abc</p>"},
+		{"open p closed", "<p>abcdefghij</p>", 12, "<p>abcde</p>"},
+		{"partial entity dropped", "<p>abcd</p><p>a &amp; b</p>", 23, "<p>abcd</p><p>a </p>"},
+		{"complete entity kept", "<p>abcd</p><p>a &amp; b</p>", 25, "<p>abcd</p><p>a &amp;</p>"},
+		{"nested tags closed", "<p><b><i>abcdefghijklmnopqrstuvwxyz</i></b></p>", 30, "<p><b><i>abcdefghi</i></b></p>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := truncateHTML(tt.in, tt.max)
+			assert.Equal(t, tt.want, got)
+			assert.LessOrEqual(t, len(got), tt.max)
+		})
+	}
 }
 
 func TestFitResultSize(t *testing.T) {
@@ -118,6 +168,7 @@ func TestFitResultSize(t *testing.T) {
 			Content: strings.Repeat("x", 64<<10),
 		})
 	}
+	full100 := result.Items
 	full, err := json.Marshal(result)
 	require.NoError(t, err)
 	require.Greater(t, len(full), limit)
@@ -132,14 +183,24 @@ func TestFitResultSize(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("post %d", i), item.Title)
 	}
 
-	// one more post would not fit
+	// maximal: keeping the next original post would not fit
 	extra := *result
-	extra.Items = append(append([]models.FeedItem{}, result.Items...), models.FeedItem{
-		Title: "post", Link: "https://example.com/p", Content: strings.Repeat("x", 64<<10),
-	})
+	extra.Items = full100[:len(result.Items)+1]
 	extraJSON, err := json.Marshal(&extra)
 	require.NoError(t, err)
 	assert.Greater(t, len(extraJSON), limit)
+}
+
+func TestFitResultSize_EmptyItems(t *testing.T) {
+	result := &models.TaskResult{Title: "feed"}
+	require.NoError(t, fitResultSize(result, 1000))
+	assert.Empty(t, result.Items)
+}
+
+func TestFitResultSize_OversizedBase(t *testing.T) {
+	// icon alone exceeds the limit: no number of posts fits
+	result := &models.TaskResult{Icon: strings.Repeat("i", 1000), Items: []models.FeedItem{{Title: "a"}}}
+	assert.Error(t, fitResultSize(result, 500))
 }
 
 func TestFitResultSize_ExactSize(t *testing.T) {

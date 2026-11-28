@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"sort"
 	"strconv"
 	"time"
 )
@@ -41,7 +40,6 @@ type Task struct {
 	CreatedAttributeName string
 	SelectorContent      string
 	SelectorEnclosure    string
-	Headers              map[string]string
 }
 
 // CacheKey returns a key identifying the task result. Every field is written
@@ -65,17 +63,12 @@ func (t Task) CacheKey() string {
 	writeField(t.CreatedAttributeName)
 	writeField(t.SelectorContent)
 	writeField(t.SelectorEnclosure)
-	headerNames := make([]string, 0, len(t.Headers))
-	for k := range t.Headers {
-		headerNames = append(headerNames, k)
-	}
-	sort.Strings(headerNames)
-	writeField(strconv.Itoa(len(headerNames)))
-	for _, k := range headerNames {
-		writeField(k)
-		writeField(t.Headers[k])
-	}
-	return fmt.Sprintf("%s_%x", t.TaskType, h.Sum(nil))
+	return fmt.Sprintf("%s%x", CacheKeyPrefix(t.TaskType), h.Sum(nil))
+}
+
+// CacheKeyPrefix is the prefix of every CacheKey of tasks of type tt.
+func CacheKeyPrefix(tt TaskType) string {
+	return string(tt) + "_"
 }
 
 type FeedItem struct {

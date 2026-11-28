@@ -1,40 +1,44 @@
 package models
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestTaskCacheKey(t *testing.T) {
+// TestTaskCacheKeyCoversAllFields changes every Task field in turn: each change must change the key.
+func TestTaskCacheKeyCoversAllFields(t *testing.T) {
 	base := Task{
 		TaskType:     TaskTypeExtract,
 		URL:          "https://example.com/page",
 		SelectorPost: ".p",
 	}
+	typ := reflect.TypeOf(base)
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		t.Run(field.Name, func(t *testing.T) {
+			changed := base
+			v := reflect.ValueOf(&changed).Elem().Field(i)
+			switch v.Kind() {
+			case reflect.String:
+				v.SetString(v.String() + "x")
+			case reflect.Int:
+				v.SetInt(v.Int() + 1)
+			default:
+				require.Failf(t, "unsupported field kind", "%s: %s, extend CacheKey and this test", field.Name, v.Kind())
+			}
+			assert.NotEqual(t, base.CacheKey(), changed.CacheKey())
+		})
+	}
+}
 
+func TestTaskCacheKey(t *testing.T) {
 	tests := []struct {
 		name string
 		a, b Task
 	}{
-		{
-			name: "created extract from differs",
-			a:    base,
-			b: func() Task {
-				t := base
-				t.CreatedExtractFrom = ExtractFrom_Attribute
-				return t
-			}(),
-		},
-		{
-			name: "created attribute name differs",
-			a:    base,
-			b: func() Task {
-				t := base
-				t.CreatedAttributeName = "datetime"
-				return t
-			}(),
-		},
 		{
 			name: "field boundary shift",
 			a: Task{
@@ -49,26 +53,9 @@ func TestTaskCacheKey(t *testing.T) {
 			},
 		},
 		{
-			name: "header boundary shift",
-			a: func() Task {
-				t := base
-				t.Headers = map[string]string{"a": "b c:d"}
-				return t
-			}(),
-			b: func() Task {
-				t := base
-				t.Headers = map[string]string{"a": "b", "c": "d"}
-				return t
-			}(),
-		},
-		{
-			name: "task type differs",
-			a:    base,
-			b: func() Task {
-				t := base
-				t.TaskType = TaskTypePageScreenshot
-				return t
-			}(),
+			name: "empty field shift",
+			a:    Task{TaskType: TaskTypeExtract, SelectorTitle: "a"},
+			b:    Task{TaskType: TaskTypeExtract, SelectorLink: "a"},
 		},
 	}
 	for _, tt := range tests {
@@ -79,12 +66,8 @@ func TestTaskCacheKey(t *testing.T) {
 }
 
 func TestTaskCacheKeyStable(t *testing.T) {
-	a := Task{
-		TaskType: TaskTypeExtract,
-		URL:      "https://example.com",
-		Headers:  map[string]string{"X-A": "1", "X-B": "2", "X-C": "3"},
-	}
+	a := Task{TaskType: TaskTypeExtract, URL: "https://example.com", SelectorPost: "div"}
 	b := a
-	b.Headers = map[string]string{"X-C": "3", "X-B": "2", "X-A": "1"}
 	assert.Equal(t, a.CacheKey(), b.CacheKey())
+	assert.Regexp(t, `^extract_[0-9a-f]{64}$`, a.CacheKey())
 }

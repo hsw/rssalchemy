@@ -123,8 +123,9 @@ func (e *PwExtractor) allowHost(rawUrl string) (bool, error) {
 		return false, fmt.Errorf("allow host get ips: %w", err)
 	}
 	for _, ip := range ips {
-		addr, ok := netip.AddrFromSlice(ip)
-		deny := !ok || isDeniedAddr(addr)
+		// an invalid slice gives the zero Addr, which isDeniedAddr denies
+		addr, _ := netip.AddrFromSlice(ip)
+		deny := isDeniedAddr(addr)
 		if e.proxyIP != nil {
 			deny = deny || e.proxyIP.Equal(ip)
 		}

@@ -1,5 +1,7 @@
 # Capturing cookies
 
+> Not applicable to this fork: the `Cookie` header is not forwarded, presets that need cookies do not work.
+
 1. Open incognito window (don't use existing session, otherwise you will be kicked from account)
 2. Log in to website you want to convert (e.g. youtube)
 3. Be sure that desired page opens successfully (e.g. you can see your youtube subscriptions/posts/...)

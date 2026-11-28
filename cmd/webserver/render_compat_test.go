@@ -22,9 +22,13 @@ import (
 	"golang.org/x/time/rate"
 )
 
-type cannedQueue struct{ result []byte }
+type cannedQueue struct {
+	result []byte
+	tasks  [][]byte
+}
 
-func (q cannedQueue) Enqueue(_ context.Context, _ string, _ []byte) ([]byte, error) {
+func (q *cannedQueue) Enqueue(_ context.Context, _ string, task []byte) ([]byte, error) {
+	q.tasks = append(q.tasks, task)
 	return q.result, nil
 }
 
@@ -52,6 +56,12 @@ func readPresets(t *testing.T) []string {
 	return res
 }
 
+// unsupportedPresets are presets whose selectors use :has(), which the server-side
+// css engine cannot match (it panicked before); they are rejected with 400.
+var unsupportedPresets = map[string]bool{
+	"https://vombat.su/new/all": true,
+}
+
 // TestRenderExistingFeedURLs guards backward compatibility: already issued feed URLs
 // (presets, including legacy v0 and specs containing '/' and '+') must still decode and render Atom.
 func TestRenderExistingFeedURLs(t *testing.T) {
@@ -67,14 +77,33 @@ func TestRenderExistingFeedURLs(t *testing.T) {
 
 	presets := readPresets(t)
 	require.GreaterOrEqual(t, len(presets), 4)
+	rejected := 0
+	defer func() { assert.Equal(t, len(unsupportedPresets), rejected) }()
 	for i, specs := range presets {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			h := httpApi.New(cannedQueue{result: result}, emptyCache{}, rate.Inf, 1, false)
+			queue := &cannedQueue{result: result}
+			h := httpApi.New(queue, emptyCache{}, rate.Inf, 1, false)
 			e := newEcho(config.Config{}, h.SetupRoutes)
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/render/"+specs, nil)
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
+			if rec.Code == http.StatusBadRequest {
+				require.Contains(t, rec.Body.String(), "selector", "only unsupported selectors may be rejected")
+				require.Empty(t, queue.tasks)
+				rejected++
+				return
+			}
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Len(t, queue.tasks, 1)
+			var task models.Task
+			require.NoError(t, json.Unmarshal(queue.tasks[0], &task))
+			assert.Equal(t, models.TaskType(models.TaskTypeExtract), task.TaskType)
+			assert.True(t, strings.HasPrefix(task.URL, "https://"), task.URL)
+			assert.False(t, unsupportedPresets[task.URL], "preset %s expected to be rejected", task.URL)
+			assert.NotEmpty(t, task.SelectorPost)
+			assert.NotEmpty(t, task.SelectorTitle)
+			assert.NotEmpty(t, task.SelectorLink)
+			assert.NotEmpty(t, task.SelectorCreated)
 			var feed struct {
 				XMLName xml.Name
 				Title   string `xml:"title"`
