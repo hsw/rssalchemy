@@ -249,13 +249,13 @@
 - Modify: `internal/extractors/pwextractor/utils.go`
 - Modify: `internal/extractors/pwextractor/utils_test.go`
 
-- [ ] Тесты (падают), функция проверки адреса `isDeniedAddr(netip.Addr)` без сети:
+- [x] Тесты (падают), функция проверки адреса `isDeniedAddr(netip.Addr)` без сети:
   - запрещает 100.64.0.1, 198.18.0.1, 192.0.0.1, 0.1.2.3, 240.0.0.1, 64:ff9b::7f00:1, ::ffff:10.0.0.1, fc00::1, 2002:7f00:1::, 2001::1;
   - разрешает 1.1.1.1 и 2606:4700::1111
-- [ ] Тест (падает): `parseBaseDomain("http://redis/")` и `"http://localhost/"` возвращают ошибку, а не панику
-- [ ] Реализовать denylist на `netip.Prefix` с `Unmap()`; вернуть ошибку при `len(domainParts) < 2`
-- [ ] Удалить `dnsCache` и подтест `cache set` в `TestGetIPs`
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): `parseBaseDomain("http://redis/")` и `"http://localhost/"` возвращают ошибку, а не панику
+- [x] Реализовать denylist на `netip.Prefix` с `Unmap()`; вернуть ошибку при `len(domainParts) < 2`
+- [x] Удалить `dnsCache` и подтест `cache set` в `TestGetIPs`
+- [x] run tests - must pass before next task
 
 ### Task 7: D2/D3 — лимиты страницы, постов, размера результата и разбора дат
 
