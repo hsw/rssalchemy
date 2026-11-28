@@ -14,7 +14,12 @@ This repository is a fork of `https://github.com/egor3f/rssalchemy`.
 Notable changes in this fork:
 - Replaced the embedded Playwright browser with FlareSolverr (https://github.com/FlareSolverr/FlareSolverr) for page rendering and screenshots.
 - Updated deployment to include a `flaresolverr` service and related configuration (`FLARESOLVERR_URL`, timeouts, wait).
-- Kept cookie handling via `CookieManager` while relying on FlareSolverr for page fetch and HTML output.
+- Security fixes after the 2026-11-28 audit ([report](docs/security-audit-2026-11-28.md)):
+  - cookies are disabled: incoming `Cookie` header is not forwarded, cookie storage is a no-op (presets that require cookies do not work);
+  - adblock is removed (it was dead code);
+  - deploy networks are isolated: `flaresolverr` shares a network only with `worker` and cannot reach `redis`/`nats`; `redis`/`nats` sit in an internal network; containers run as nonroot with `cap_drop: ALL` and read-only rootfs;
+  - new env variables: `MAX_PAGE_SIZE`, `MAX_POSTS`, `NATS_USER`/`NATS_PASSWORD` (must match `NATS_URL`), `REDIS_PASSWORD`; see [deploy/.env.example](deploy/.env.example).
+- Residual risk (SSRF): Chrome inside FlareSolverr still has egress to the host (via docker gateway) and the LAN. Pages, iframes and redirects can hit internal addresses; the Go-side host check covers only the task URL. Filter egress of the `browser` network (iptables `DOCKER-USER` or an egress proxy) if this matters for you.
 
 ---
 
@@ -62,7 +67,8 @@ youtube
 ```bash
 git clone https://github.com/egor3f/rssalchemy
 cd rssalchemy/deploy
-docker-compose up -d
+cp .env.example .env  # set NATS and Redis passwords
+docker compose up -d
 ```
 
 Then open your browser targeting to port 8080.
@@ -76,7 +82,7 @@ Configuration is done using environment variables
 
 You can see all available options in [config.go file](internal/config/config.go) (struct Config)
 
-Docker-compose deployment uses [deploy/.env file](deploy/.env)
+Docker-compose deployment uses `deploy/.env` (not committed), copy it from [deploy/.env.example](deploy/.env.example)
 
 
 ### Scaling
@@ -93,16 +99,16 @@ A: Increase timeout. For miniflux it's HTTP_CLIENT_TIMEOUT, for other clients - 
 ## Development
 
 You need 
-- Go 1.23 (most of application)
-- Node.js 20 (frontend)
+- Go 1.26+ (most of application)
+- Node.js 24 (frontend)
 - Nats (with jetstream)
 - Redis
 
 Instaling dependencies example for MacOS:
 
 ```bash
-brew install go@1.23
-brew install node@20
+brew install go
+brew install node@24
 brew install redis
 brew install nats-server  # Don't use brew services to manage nats because it lacks config support
 go mod download

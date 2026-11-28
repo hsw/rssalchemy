@@ -10,7 +10,7 @@
 
 ## Build, Test, and Development Commands
 - `go mod download` installs Go deps.
-- `go test ./...` runs Go unit tests (see `*_test.go`).
+- `make dist-stub && go test ./...` runs Go unit tests (see `*_test.go`); `dist-stub` creates a placeholder `frontend/wizard-vue/dist` needed by `go:embed`.
 - `make proto` regenerates Go and TS protobufs after editing `proto/specs.proto`.
 - `cd frontend/wizard-vue && npm install` installs UI deps.
 - `cd frontend/wizard-vue && npm run dev` starts the Vite dev server.
@@ -24,7 +24,7 @@
 
 ## Testing Guidelines
 - Primary tests are Go unit tests under `internal/**`.
-- Run `go test ./...` before submitting backend changes.
+- Run `make dist-stub && go test ./...` before submitting backend changes.
 - No dedicated frontend test runner is configured; validate UI changes with `npm run dev` and manual checks.
 
 ## Commit & Pull Request Guidelines
@@ -33,5 +33,6 @@
 - Include screenshots or recordings for UI changes in `frontend/wizard-vue/`.
 
 ## Security & Configuration Notes
-- Runtime config is via environment variables; see `internal/config/config.go` and `deploy/.env`.
-- Dev requires Go 1.23, Node.js 20, NATS (JetStream), and Redis.
+- Runtime config is via environment variables; see `internal/config/config.go` and `deploy/.env.example`.
+- Dev requires Go 1.26+, Node.js 24, NATS (JetStream), and Redis.
+- Docker deploy reads `deploy/.env` (gitignored); copy it from `deploy/.env.example` and set `NATS_PASSWORD`/`REDIS_PASSWORD`.

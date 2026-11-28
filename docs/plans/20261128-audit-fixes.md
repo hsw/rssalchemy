@@ -396,16 +396,16 @@
 - [x] Verify test coverage meets project standard: `go test -cover ./...`, новые функции покрыты. Не покрыт только `default` по `TaskType` в `main()` worker (W1): логика внутри `main`
 
 ### Task 15: [Final] Update documentation
-- [ ] Smoke: `cd deploy && cp .env.example .env` (с паролями), `docker compose up -d --build`. Запрос существующего фида через `127.0.0.1:8080` отдаёт Atom
-- [ ] README, секция Fork Notice:
+- [x] Smoke: `cd deploy && cp .env.example .env` (с паролями), `docker compose up -d --build`. Запрос существующего фида через `127.0.0.1:8080` отдаёт Atom. Выполнено на отдельном проекте `rssalchemy-audit-test` (env и override во временном каталоге, порт 127.0.0.1:18080), чтобы не трогать прод и `deploy/.env`. Пресеты не прошли по причинам вне этой ветки: vombat.su и apnews.com — паника форка `egor3f/css` на `:has(`/`:scope`, reddit — `no posts on page`. Свой v0-spec для lobste.rs вернул Atom с 25 записями
+- [x] README, секция Fork Notice:
   - куки отключены;
   - adblock удалён;
   - сети изолированы;
   - новые env: `MAX_PAGE_SIZE`, `MAX_POSTS`, `NATS_USER`/`NATS_PASSWORD`, `REDIS_PASSWORD`;
   - остаточный риск SSRF до LAN и хоста
-- [ ] AGENTS.md: команда тестов `make dist-stub && go test ./...`, Go 1.26+, Node 24
-- [ ] В отчёте аудита отметить статус каждой находки: исправлено или отложено
-- [ ] Move this plan to `docs/plans/completed/`
+- [x] AGENTS.md: команда тестов `make dist-stub && go test ./...`, Go 1.26+, Node 24
+- [x] В отчёте аудита отметить статус каждой находки: исправлено или отложено
+- [x] Move this plan to `docs/plans/completed/` (skipped - plan is moved by the harness after all phases)
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*
