@@ -5,11 +5,14 @@ import (
 	"compress/flate"
 	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egor3f/rssalchemy/internal/api/http/pb"
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,4 +84,13 @@ func TestDecodeSpecs_Reference(t *testing.T) {
 	assert.Equal(t, "https://youtube.com/feed/subscriptions", specs.GetUrl())
 	assert.Equal(t, "div.ytd-rich-item-renderer", specs.GetSelectorPost())
 	assert.Equal(t, "1m", specs.GetCacheLifetime())
+}
+
+func TestExtractHeadersDropsCookie(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Cookie", "session=secret")
+	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9")
+	c := echo.New().NewContext(req, httptest.NewRecorder())
+
+	assert.Equal(t, map[string]string{"Accept-Language": "ru-RU,ru;q=0.9"}, extractHeaders(c))
 }

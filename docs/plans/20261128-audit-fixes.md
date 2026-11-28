@@ -220,10 +220,10 @@
 - Modify: `internal/api/http/handler_test.go`
 - Modify: `cmd/worker/worker.go`
 
-- [ ] Тест (падает): `extractHeaders` при входящих `Cookie` и `Accept-Language` возвращает только `Accept-Language`
-- [ ] Убрать `Cookie` из `extractHeaders`
-- [ ] Worker: `cookiemgr/dummy` вместо `cookiemgr/nats`
-- [ ] run tests - must pass before next task
+- [x] Тест (падает): `extractHeaders` при входящих `Cookie` и `Accept-Language` возвращает только `Accept-Language`
+- [x] Убрать `Cookie` из `extractHeaders`
+- [x] Worker: `cookiemgr/dummy` вместо `cookiemgr/nats`
+- [x] run tests - must pass before next task
 
 ### Task 5: X1/X2 — экранирование content и фильтр схем
 

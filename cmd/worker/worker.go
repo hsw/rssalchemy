@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/egor3f/rssalchemy/internal/adapters/natsadapter"
 	"github.com/egor3f/rssalchemy/internal/config"
-	natscookies "github.com/egor3f/rssalchemy/internal/cookiemgr/nats"
+	"github.com/egor3f/rssalchemy/internal/cookiemgr/dummy"
 	"github.com/egor3f/rssalchemy/internal/dateparser"
 	"github.com/egor3f/rssalchemy/internal/extractors/pwextractor"
 	"github.com/egor3f/rssalchemy/internal/limiter/redisleaky"
@@ -53,10 +53,8 @@ func main() {
 		log.Panicf("create nats adapter: %v", err)
 	}
 
-	cookieManager, err := natscookies.New(natsc)
-	if err != nil {
-		log.Panicf("create cookie manager: %v", err)
-	}
+	// cookies are not forwarded anymore, so no KV bucket is needed
+	cookieManager := dummy.New()
 
 	redisClient := redis.NewClient(&redis.Options{
 		Addr: cfg.RedisUrl,
@@ -78,7 +76,7 @@ func main() {
 	)
 
 	pwe, err := pwextractor.New(pwextractor.Config{
-		Proxy: cfg.Proxy,
+		Proxy:                  cfg.Proxy,
 		FlareSolverrURL:        cfg.FlareSolverrURL,
 		FlareSolverrMaxTimeout: cfg.FlareSolverrMaxTimeout,
 		FlareSolverrWait:       cfg.FlareSolverrWait,

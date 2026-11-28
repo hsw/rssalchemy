@@ -326,7 +326,7 @@ func makeFeed(task models.Task, result models.TaskResult) (string, error) {
 
 func extractHeaders(c echo.Context) map[string]string {
 	headers := make(map[string]string)
-	for _, hName := range []string{"Accept-Language", "Cookie"} {
+	for _, hName := range []string{"Accept-Language"} {
 		if len(c.Request().Header.Get(hName)) > 0 {
 			headers[hName] = c.Request().Header.Get(hName)
 		}
