@@ -7,7 +7,7 @@ services:
     depends_on:
       - nats
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
   worker:
@@ -36,9 +36,11 @@ services:
     restart: unless-stopped
 
   flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
+    image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
     environment:
       - LOG_LEVEL=info
+    ports:
+      - "127.0.0.1:8191:8191"
     restart: unless-stopped
 
 volumes:
